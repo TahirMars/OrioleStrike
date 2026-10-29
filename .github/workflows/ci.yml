@@ -1,0 +1,88 @@
+name: ci
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.9.18"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Sync and test
+        run: |
+          uv sync --frozen
+          uv run pytest
+
+  web-go:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ingress/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22.x"
+      - name: Build and vet
+        run: |
+          go vet ./...
+          go build -o /tmp/oriole-edge-web .
+
+  listener-go:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: listener
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22.x"
+      - name: Build and vet
+        run: |
+          go vet ./...
+          go build -o /tmp/oriole-listener .
+
+  mcp-ts:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ingress/mcp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: ingress/mcp/package-lock.json
+      - name: Install and build
+        run: |
+          npm install
+          npm run build
+
+  labs:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: labs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.9.18"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Sync labs package
+        run: uv sync --frozen

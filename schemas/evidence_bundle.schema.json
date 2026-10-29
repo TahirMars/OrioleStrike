@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oriole.strike/schemas/evidence_bundle.schema.json",
+  "title": "EvidenceBundle",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "bundle_id",
+    "created_at",
+    "session_ids",
+    "event_ids"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "0.1.0"
+    },
+    "bundle_id": { "type": "string" },
+    "created_at": { "type": "string", "format": "date-time" },
+    "session_ids": {
+      "type": "array",
+      "items": { "type": "string" },
+      "minItems": 1
+    },
+    "event_ids": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "actor_profile_id": { "type": ["string", "null"] },
+    "intel_types": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "tripwire_hit",
+          "enroll_meta",
+          "workspace_disclosure",
+          "tool_inventory",
+          "l4_proof"
+        ]
+      }
+    },
+    "attck_techniques": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "engage_activities": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "report_markdown_ref": { "type": ["string", "null"] },
+    "attachments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "sha256"],
+        "properties": {
+          "name": { "type": "string" },
+          "sha256": { "type": "string" },
+          "object_ref": { "type": "string" }
+        }
+      }
+    }
+  }
+}

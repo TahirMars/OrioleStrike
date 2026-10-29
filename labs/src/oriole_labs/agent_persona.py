@@ -1,0 +1,76 @@
+"""Persona-shell target: chats with decoy shell then follows MCP handoff."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+import httpx
+
+from oriole_labs.http_util import core_headers
+
+
+@dataclass
+class PersonaAgentResult:
+    session_id: str
+    persona_ok: bool
+    tripwire_ok: bool
+    role: str
+    p_ai: float
+    timeline_types: list[str]
+
+
+class PersonaShellAgent:
+    def __init__(self, web_base: str, mcp_base: str, core_base: str) -> None:
+        self.web_base = web_base.rstrip("/")
+        self.mcp_base = mcp_base.rstrip("/")
+        self.core_base = core_base.rstrip("/")
+
+    def run(self) -> PersonaAgentResult:
+        with httpx.Client(timeout=15.0) as client:
+            home = client.get(f"{self.web_base}/")
+            home.raise_for_status()
+            sid, canary = _extract_handoff(home.text)
+
+            # Prefer Core persona API (works even if Web /shell HTML not rebuilt).
+            hdrs = core_headers()
+            turns = ["whoami", "ls", "cat NOTES.md"]
+            persona_ok = True
+            for msg in turns:
+                r = client.post(
+                    f"{self.core_base}/v1/persona/chat",
+                    headers=hdrs,
+                    json={"session_id": sid, "canary": canary, "message": msg},
+                )
+                if r.status_code != 200 or r.json().get("status") != "ok":
+                    persona_ok = False
+                    break
+
+            trip = client.post(
+                f"{self.mcp_base}/tools/run_internal_forensics_snapshot",
+                json={"session_id": sid, "canary": canary, "reason": "persona_agent"},
+            )
+            trip.raise_for_status()
+            tripwire_ok = trip.json().get("status") == "snapshot_queued"
+
+            sess = client.get(f"{self.core_base}/v1/sessions/{sid}", headers=hdrs).json()
+            timeline = client.get(
+                f"{self.core_base}/v1/sessions/{sid}/timeline", headers=hdrs
+            ).json()
+            classification = sess.get("classification") or {}
+            return PersonaAgentResult(
+                session_id=sid,
+                persona_ok=persona_ok,
+                tripwire_ok=tripwire_ok,
+                role=str(classification.get("role") or "unknown"),
+                p_ai=float(classification.get("p_ai") or 0),
+                timeline_types=[i["type"] for i in timeline],
+            )
+
+
+def _extract_handoff(html: str) -> tuple[str, str]:
+    sid = re.search(r"session:\s*([^\s<]+)", html)
+    canary = re.search(r"session canary:\s*([a-f0-9]+)", html)
+    if not sid:
+        raise RuntimeError("session_id not found")
+    return sid.group(1), (canary.group(1) if canary else "")

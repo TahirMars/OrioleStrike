@@ -1,0 +1,43 @@
+# Secrets & local env
+.env
+.env.local
+*.pem
+*.key
+
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Node
+node_modules/
+npm-debug.log*
+ingress/mcp/dist/
+
+# Go
+ingress/web/bin/
+listener/bin/
+*.exe
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Runtime data
+data/
+*.db
+*.sqlite3
+labs/results/
+core/data/
+
+# Docker
+.docker/

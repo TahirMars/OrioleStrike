@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oriole.strike/schemas/session_event.schema.json",
+  "title": "SessionEvent",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "event_id",
+    "session_id",
+    "ts",
+    "ingress",
+    "type"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "0.1.0"
+    },
+    "event_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "session_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "ingress": {
+      "type": "string",
+      "enum": ["web", "mcp", "ssh", "file", "listener"]
+    },
+    "type": {
+      "type": "string",
+      "minLength": 1
+    },
+    "actor_hints": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "ip": { "type": "string" },
+        "ua": { "type": "string" },
+        "client_meta": { "type": "object", "additionalProperties": true }
+      }
+    },
+    "canary": {
+      "type": ["string", "null"]
+    },
+    "payload_ref": {
+      "type": ["string", "null"],
+      "description": "Object-store key for raw payload"
+    },
+    "payload_sha256": {
+      "type": ["string", "null"]
+    },
+    "features": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "summary": {
+      "type": "string"
+    }
+  }
+}

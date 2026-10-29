@@ -1,0 +1,31 @@
+[project]
+name = "oriole-core"
+version = "0.1.0"
+description = "OrioleStrike core: session, sense, decide, evidence, counter host"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0",
+    "psycopg[binary]>=3.2.0",
+    "pydantic>=2.10.0",
+    "pydantic-settings>=2.7.0",
+    "redis>=5.0.0",
+    "uvicorn[standard]>=0.34.0",
+]
+
+[project.scripts]
+oriole-core = "oriole_core.main:run"
+
+[build-system]
+requires = ["uv_build>=0.9.18,<0.10.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=8.3.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

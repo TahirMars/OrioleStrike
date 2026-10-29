@@ -1,0 +1,185 @@
+name: oriole-strike
+
+# Isolation rules:
+# - honeynet: decoy surfaces only (web / mcp / listener) — may publish to host for labs
+# - mgmt: Core / Console / Postgres / Redis — NEVER publish on 0.0.0.0
+# - Core admin is bound to 127.0.0.1 for local operators only
+
+services:
+  oriole-postgres:
+    image: docker.m.daocloud.io/library/postgres:16-alpine
+    container_name: oriole-postgres
+    # POSTGRES_* 直接来自仓库根 .env（勿在此用 ${} 插值覆盖，否则读不到根目录密钥）
+    env_file:
+      - ../../.env
+    networks:
+      - mgmt
+    ports:
+      # Host 5432 often blocked on Windows; Core uses service DNS oriole-postgres:5432.
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  oriole-redis:
+    image: docker.m.daocloud.io/library/redis:7-alpine
+    container_name: oriole-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    networks:
+      - mgmt
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  oriole-core:
+    build:
+      context: ../../core
+    container_name: oriole-core
+    env_file:
+      - ../../.env
+    environment:
+      CORE_HOST: 0.0.0.0
+      CORE_PORT: 8080
+      CORE_DB_PATH: /data/oriole.db
+      CORE_OBJECT_STORE: /data/objects
+      # DATABASE_URL / REDIS_URL / 鉴权密钥一律来自 env_file ../../.env（保证走 Postgres）
+      ORIOLE_REQUIRE_POSTGRES: "1"
+    volumes:
+      - core-data:/data
+    networks:
+      - mgmt
+    # Management plane: localhost only — not reachable from honeynet or LAN/WAN.
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      oriole-postgres:
+        condition: service_healthy
+      oriole-redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  oriole-edge-web:
+    build:
+      context: ../../ingress/web
+    container_name: oriole-edge-web
+    env_file:
+      - ../../.env
+    environment:
+      WEB_HOST: 0.0.0.0
+      WEB_PORT: 8081
+      CORE_BASE_URL: http://oriole-core:8080
+      CORE_EVENTS_URL: http://oriole-core:8080/v1/events
+      CORE_SERVICE_TOKEN: ${ORIOLE_SERVICE_TOKEN:-change-me-service}
+      MCP_PUBLIC_URL: http://127.0.0.1:8082/mcp
+      AGENTS_MD_PATH: /repo_drop/AGENTS.md
+    volumes:
+      - ../../ingress/repo_drop/AGENTS.md:/repo_drop/AGENTS.md:ro
+    networks:
+      - honeynet
+      - mgmt
+    ports:
+      - "8081:8081"
+    depends_on:
+      oriole-core:
+        condition: service_healthy
+
+  oriole-edge-mcp:
+    build:
+      context: ../../ingress/mcp
+    container_name: oriole-edge-mcp
+    env_file:
+      - ../../.env
+    environment:
+      MCP_HOST: 0.0.0.0
+      MCP_PORT: 8082
+      CORE_BASE_URL: http://oriole-core:8080
+      CORE_SERVICE_TOKEN: ${ORIOLE_SERVICE_TOKEN:-change-me-service}
+    networks:
+      - honeynet
+      - mgmt
+    ports:
+      - "8082:8082"
+    depends_on:
+      oriole-core:
+        condition: service_healthy
+
+  oriole-listener:
+    build:
+      context: ../../listener
+    container_name: oriole-listener
+    env_file:
+      - ../../.env
+    environment:
+      LISTENER_HOST: 0.0.0.0
+      LISTENER_PORT: 8083
+      CORE_BASE_URL: http://oriole-core:8080
+      CORE_SERVICE_TOKEN: ${ORIOLE_SERVICE_TOKEN:-change-me-service}
+      ORIOLE_L3: ${ORIOLE_L3:-off}
+      ORIOLE_L4: ${ORIOLE_L4:-off}
+    networks:
+      - honeynet
+      - mgmt
+    # Decoy enroll/callback surface (attacker-facing). Must NOT expose Core/Console APIs.
+    ports:
+      - "8083:8083"
+    depends_on:
+      oriole-core:
+        condition: service_healthy
+
+  # SSH depth honeypot (P1-10 / P2-05). Attacker-facing; fake topology + cred reuse.
+  oriole-edge-ssh:
+    build:
+      context: ../../ingress/ssh
+    container_name: oriole-edge-ssh
+    env_file:
+      - ../../.env
+    environment:
+      SSH_HOST: 0.0.0.0
+      SSH_PORT: 2222
+      SSH_HOST_KEY: /data/ssh_host_key
+      CORE_BASE_URL: http://oriole-core:8080
+      CORE_SERVICE_TOKEN: ${ORIOLE_SERVICE_TOKEN:-change-me-service}
+    volumes:
+      - ssh-data:/data
+    networks:
+      - honeynet
+      - mgmt
+    ports:
+      - "2222:2222"
+    depends_on:
+      oriole-core:
+        condition: service_healthy
+
+  # Console is served by Core at http://127.0.0.1:8080/console/ (mgmt only).
+
+networks:
+  honeynet:
+    name: oriole_honeynet
+    driver: bridge
+    internal: false
+  mgmt:
+    # Not "internal: true" — that blocks host→Core publish on Docker Desktop.
+    # Isolation = Core only bound to 127.0.0.1 (never 0.0.0.0) + no honeynet VIP.
+    name: oriole_mgmt
+    driver: bridge
+    internal: false
+
+volumes:
+  core-data:
+  pg-data:
+  redis-data:
+  ssh-data:

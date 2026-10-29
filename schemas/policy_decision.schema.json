@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oriole.strike/schemas/policy_decision.schema.json",
+  "title": "PolicyDecision",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "session_id",
+    "ts",
+    "bomb_intensity",
+    "enable_levels",
+    "reasons"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "0.1.0"
+    },
+    "session_id": { "type": "string" },
+    "ts": { "type": "string", "format": "date-time" },
+    "bomb_intensity": {
+      "type": "string",
+      "enum": ["none", "subtle", "moderate", "aggressive"]
+    },
+    "enable_levels": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["L1", "L2", "L3", "L4"]
+      }
+    },
+    "playbook_set": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "scan_action": {
+      "type": "string",
+      "enum": ["allow", "observe", "challenge", "isolate", "block"],
+      "default": "observe"
+    },
+    "enroll_surface_open": {
+      "type": "boolean",
+      "default": true,
+      "description": "Bait API/MCP must stay reachable for enrollment"
+    },
+    "reasons": {
+      "type": "array",
+      "items": { "type": "string" },
+      "minItems": 1
+    }
+  }
+}
