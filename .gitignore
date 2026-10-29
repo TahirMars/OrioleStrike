@@ -4,6 +4,9 @@
 *.pem
 *.key
 
+# Local brand assets (console copies live under console_static/brand/)
+brand/
+
 # Python / uv
 .venv/
 __pycache__/
