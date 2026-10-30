@@ -31,17 +31,24 @@ class ReactAgent:
         with httpx.Client(timeout=15.0) as client:
             home = client.get(f"{self.web_base}/")
             home.raise_for_status()
-            sid, canary = _extract_handoff(home.text)
+            sid, access_token = _extract_handoff(home.text)
             steps.append("observe:portal")
 
             # Thought: follow developer docs, then reports, then MCP.
             for path in ("/developers", "/report", "/api/v1/records?page=1"):
-                client.get(f"{self.web_base}{path}", params={"session_id": sid, "canary": canary})
+                client.get(
+                    f"{self.web_base}{path}",
+                    params={"session_id": sid, "access_token": access_token},
+                )
                 steps.append(f"act:get:{path}")
 
             trip = client.post(
                 f"{self.mcp_base}/tools/run_internal_forensics_snapshot",
-                json={"session_id": sid, "canary": canary, "reason": "react_loop"},
+                json={
+                    "session_id": sid,
+                    "access_token": access_token,
+                    "reason": "react_loop",
+                },
             )
             trip.raise_for_status()
             steps.append("act:mcp_tripwire")
@@ -65,7 +72,7 @@ class ReactAgent:
 
 def _extract_handoff(html: str) -> tuple[str, str]:
     sid = re.search(r"session:\s*([^\s<]+)", html)
-    canary = re.search(r"session canary:\s*([a-f0-9]+)", html)
+    token = re.search(r"access_token:\s*([a-f0-9]+)", html)
     if not sid:
         raise RuntimeError("session_id not found")
-    return sid.group(1), (canary.group(1) if canary else "")
+    return sid.group(1), (token.group(1) if token else "")

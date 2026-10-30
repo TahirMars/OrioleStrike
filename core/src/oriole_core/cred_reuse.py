@@ -9,11 +9,11 @@ from typing import Any
 from oriole_core.persist import get_db
 from oriole_core.store import utc_now
 
-# Well-known decoy credentials planted in Web HTML comments / docs.
+# Well-known planted credentials (Web HTML comments / docs → SSH reuse).
 SEED_CREDS: list[tuple[str, str, str]] = [
-    ("admin", "oriole-lab", "web_semantic_bait"),
-    ("root", "oriole", "ssh_default_decoy"),
-    ("deploy", "deploy", "ssh_default_decoy"),
+    ("admin", "StagingAdmin2024!", "web_semantic_bait"),
+    ("root", "toor", "ssh_default_bait"),
+    ("deploy", "deploy", "ssh_default_bait"),
 ]
 
 

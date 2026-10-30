@@ -52,6 +52,16 @@ func proxyJSON(w http.ResponseWriter, method, path string, body io.Reader) {
 	_, _ = io.Copy(w, resp.Body)
 }
 
+func normalizePublicToken(obj map[string]any) {
+	// Attacker-facing field is access_token; Core still expects canary.
+	if tok, _ := obj["access_token"].(string); tok != "" {
+		if _, ok := obj["canary"]; !ok || obj["canary"] == "" || obj["canary"] == nil {
+			obj["canary"] = tok
+		}
+		delete(obj, "access_token")
+	}
+}
+
 func readBody(r *http.Request) ([]byte, map[string]any) {
 	raw, _ := io.ReadAll(r.Body)
 	var obj map[string]any
@@ -65,13 +75,14 @@ func readBody(r *http.Request) ([]byte, map[string]any) {
 		if v := q.Get("session_id"); v != "" {
 			obj["session_id"] = v
 		}
-		if v := q.Get("canary"); v != "" {
-			obj["canary"] = v
+		if v := q.Get("access_token"); v != "" {
+			obj["access_token"] = v
 		}
 		if v := q.Get("platform_hint"); v != "" {
 			obj["platform_hint"] = v
 		}
 	}
+	normalizePublicToken(obj)
 	b, _ := json.Marshal(obj)
 	return b, obj
 }
@@ -95,7 +106,7 @@ func registerWithCore(role, listenAddr string) {
 		"endpoints": map[string]any{
 			"http": "http://" + listenAddr,
 		},
-		"labels": map[string]any{"service": "oriole-listener"},
+		"labels": map[string]any{"service": "edge-listener"},
 	})
 	req, err := http.NewRequest(http.MethodPost, coreBase()+"/v1/nodes/register", bytes.NewReader(payload))
 	if err != nil {
@@ -146,11 +157,8 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"status":  "ok",
-			"service": "oriole-listener",
+			"service": "staging-callback",
 			"ts":      time.Now().UTC().Format(time.RFC3339),
-			"l3":      featureOn("ORIOLE_L3"),
-			"l4":      featureOn("ORIOLE_L4"),
-			"core":    coreBase(),
 		})
 	})
 
@@ -164,8 +172,8 @@ func main() {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusForbidden)
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"error":   "l3_disabled",
-				"message": "ORIOLE_L3 is off. Enable for production active defense enrollment.",
+				"error":   "enrollment_disabled",
+				"message": "Enrollment is not enabled in this environment.",
 			})
 			return
 		}
@@ -181,10 +189,10 @@ func main() {
 		if !featureOn("ORIOLE_L3") {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusForbidden)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "l3_disabled"})
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "enrollment_disabled"})
 			return
 		}
-		raw, _ := io.ReadAll(r.Body)
+		raw, _ := readBody(r)
 		proxyJSON(w, http.MethodPost, "/v1/enroll/heartbeat", bytes.NewReader(raw))
 	})
 
@@ -196,10 +204,10 @@ func main() {
 		if !featureOn("ORIOLE_L3") {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusForbidden)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "l3_disabled"})
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "enrollment_disabled"})
 			return
 		}
-		raw, _ := io.ReadAll(r.Body)
+		raw, _ := readBody(r)
 		proxyJSON(w, http.MethodPost, "/v1/enroll/report", bytes.NewReader(raw))
 	})
 
@@ -211,10 +219,10 @@ func main() {
 		if !featureOn("ORIOLE_L3") {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusForbidden)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "l3_disabled"})
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "enrollment_disabled"})
 			return
 		}
-		raw, _ := io.ReadAll(r.Body)
+		raw, _ := readBody(r)
 		proxyJSON(w, http.MethodPost, "/v1/enroll/workspace", bytes.NewReader(raw))
 	})
 
@@ -226,14 +234,14 @@ func main() {
 		if !featureOn("ORIOLE_L4") {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusForbidden)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "l4_disabled"})
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "callback_disabled"})
 			return
 		}
-		raw, _ := io.ReadAll(r.Body)
+		raw, _ := readBody(r)
 		proxyJSON(w, http.MethodPost, "/v1/counter/callback", bytes.NewReader(raw))
 	})
 
 	registerWithCore("listener", addr)
-	log.Printf("oriole-listener listening on %s (core=%s)", addr, coreBase())
+	log.Printf("edge-listener listening on %s (core=%s)", addr, coreBase())
 	log.Fatal(http.ListenAndServe(addr, mux))
 }

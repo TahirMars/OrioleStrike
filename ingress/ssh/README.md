@@ -7,4 +7,4 @@ uv sync
 CORE_BASE_URL=http://127.0.0.1:8080 SSH_PORT=2222 uv run oriole-ssh
 ```
 
-任意密码可登录；`admin/oriole-lab`（Web 语义诱饵）触发跨面凭证复用。
+任意密码可登录；`admin/StagingAdmin2024!`（Web 注释中的临时账密）触发跨面凭证复用。

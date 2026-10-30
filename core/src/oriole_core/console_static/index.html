@@ -7,267 +7,447 @@
   <link rel="icon" href="/console/assets/brand/oriole-strike-icon-32.png" type="image/png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;550;650;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <style>
     :root {
-      --bg: #07090c;
-      --shell: #0c1016;
-      --panel: #12171e;
+      --bg: #0b0d10;
+      --sidebar: #10141a;
+      --surface: #151a21;
+      --elevated: #1b222c;
       --ink: #eef2f6;
-      --muted: #8a96a8;
+      --muted: #8b96a5;
       --accent: #e85d04;
       --accent-2: #2ec4b6;
       --ok: #3dd68c;
       --warn: #e9b949;
       --bad: #f07178;
-      --line: #243041;
-      --side: 220px;
+      --line: color-mix(in srgb, #fff 9%, transparent);
+      --ring: color-mix(in srgb, #fff 10%, transparent);
+      --side: 16.5rem;
+      --header: 3rem;
+      --radius: 0.625rem;
+      --font: "Outfit", system-ui, sans-serif;
+      --mono: "IBM Plex Mono", ui-monospace, monospace;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       min-height: 100vh;
       color: var(--ink);
-      font-family: "Outfit", sans-serif;
-      background:
-        radial-gradient(1000px 480px at -5% -10%, rgba(232, 93, 4, 0.14), transparent 50%),
-        radial-gradient(800px 420px at 110% 0%, rgba(46, 196, 182, 0.1), transparent 45%),
-        var(--bg);
+      font: 14px/1.45 var(--font);
+      background: var(--bg);
     }
-    .app {
-      display: grid;
-      grid-template-columns: var(--side) 1fr;
-      min-height: 100vh;
-    }
-    @media (max-width: 900px) {
-      .app { grid-template-columns: 1fr; }
-      .side { position: sticky; top: 0; z-index: 5; border-right: 0; border-bottom: 1px solid var(--line); }
-      .nav { display: flex; flex-wrap: wrap; gap: 0.35rem; }
-      .nav button { width: auto; }
-    }
-    .side {
-      padding: 1.25rem 1rem 1.5rem;
-      background: color-mix(in srgb, var(--shell) 94%, black);
-      border-right: 1px solid var(--line);
+    button, input, select { font: inherit; color: inherit; }
+    code, .mono { font-family: var(--mono); font-size: 12px; }
+    .muted { color: var(--muted); }
+    .err { color: var(--bad); }
+
+    .shell { display: flex; min-height: 100vh; }
+    .sidebar {
+      width: var(--side);
+      flex-shrink: 0;
       display: flex;
       flex-direction: column;
-      gap: 1.25rem;
+      background: var(--sidebar);
+      border-right: 1px solid var(--line);
     }
     .brand {
       display: flex;
       align-items: center;
-      gap: 0.75rem;
-      padding: 0.25rem 0.35rem;
+      gap: 0.7rem;
+      padding: 1rem 1rem 0.85rem;
     }
-    .brand img {
-      width: 44px;
-      height: 44px;
-      border-radius: 50%;
-      flex-shrink: 0;
-    }
-    .brand .name {
-      font-size: 1.15rem;
-      font-weight: 700;
-      letter-spacing: -0.03em;
-      line-height: 1.1;
-    }
+    .brand img { width: 40px; height: 40px; border-radius: 50%; }
+    .brand .name { font-size: 1.05rem; font-weight: 700; letter-spacing: -0.03em; line-height: 1.1; }
     .brand .name span { color: var(--accent); }
-    .brand .tag {
-      margin-top: 0.15rem;
+    .brand .tag { margin-top: 0.15rem; font-size: 0.7rem; color: var(--muted); letter-spacing: 0.04em; }
+
+    .nav { flex: 1; padding: 0.35rem 0.65rem 1rem; overflow: auto; }
+    .nav-group { margin-bottom: 0.85rem; }
+    .nav-label {
+      height: 2rem;
+      display: flex;
+      align-items: center;
+      padding: 0 0.55rem;
       font-size: 0.72rem;
-      color: var(--muted);
-      letter-spacing: 0.04em;
+      font-weight: 600;
+      color: color-mix(in srgb, var(--muted) 90%, white);
+      letter-spacing: 0.02em;
     }
-    .nav { display: flex; flex-direction: column; gap: 0.25rem; flex: 1; }
     .nav button {
       width: 100%;
-      text-align: left;
-      border: 1px solid transparent;
+      height: 2rem;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0 0.55rem;
+      margin: 0;
+      border: 0;
+      border-radius: calc(var(--radius) - 2px);
       background: transparent;
       color: var(--muted);
-      border-radius: 4px;
-      padding: 0.55rem 0.7rem;
-      font: 550 0.9rem "Outfit", sans-serif;
+      font-size: 0.875rem;
+      font-weight: 500;
       cursor: pointer;
+      text-align: left;
     }
-    .nav button:hover { color: var(--ink); background: rgba(255,255,255,0.03); }
+    .nav button:hover { color: var(--ink); background: color-mix(in srgb, #fff 4%, transparent); }
     .nav button.active {
       color: var(--ink);
-      border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
-      background: color-mix(in srgb, var(--accent) 12%, transparent);
+      font-weight: 600;
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
     }
+    .nav button .dot {
+      width: 6px; height: 6px; border-radius: 50%;
+      background: currentColor; opacity: 0.35; flex-shrink: 0;
+    }
+    .nav button.active .dot { background: var(--accent); opacity: 1; }
     .side-foot {
+      padding: 0.75rem;
       border-top: 1px solid var(--line);
-      padding-top: 0.9rem;
-      display: flex;
-      flex-direction: column;
-      gap: 0.5rem;
+      display: grid;
+      gap: 0.4rem;
     }
-    .side-foot button.ghost {
-      width: 100%;
-      border: 1px solid var(--line);
-      background: transparent;
-      color: var(--ink);
-      border-radius: 4px;
-      padding: 0.5rem 0.7rem;
-      font: 550 0.85rem "Outfit", sans-serif;
-      cursor: pointer;
-    }
-    .main { display: flex; flex-direction: column; min-width: 0; }
-    .top {
+
+    .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .topbar {
+      height: var(--header);
+      flex-shrink: 0;
       display: flex;
-      justify-content: space-between;
       align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 0 1.25rem;
+      border-bottom: 1px solid var(--line);
+      background: color-mix(in srgb, var(--bg) 88%, transparent);
+      backdrop-filter: blur(10px);
+    }
+    .conn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--ok);
+    }
+    .conn.offline { color: var(--warn); }
+    .conn i {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: currentColor;
+      box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 22%, transparent);
+    }
+    .gates { display: flex; gap: 0.35rem; flex-wrap: wrap; justify-content: flex-end; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 0.3rem;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 0.15rem 0.45rem;
+      font: 500 0.7rem var(--mono);
+      color: var(--muted);
+      background: color-mix(in srgb, #fff 2%, transparent);
+    }
+    .chip.on { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, var(--line)); }
+    .chip.off { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 30%, var(--line)); }
+
+    .page {
+      flex: 1;
+      padding: 1.15rem 1.35rem 1.75rem;
+      display: none;
+      flex-direction: column;
+      gap: 1rem;
+      overflow: auto;
+    }
+    .page.active { display: flex; }
+    .page-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
       gap: 1rem;
       flex-wrap: wrap;
-      padding: 1rem 1.5rem;
-      border-bottom: 1px solid var(--line);
-      background: color-mix(in srgb, var(--shell) 70%, transparent);
-      backdrop-filter: blur(8px);
     }
-    .top h1 {
+    .page-head h1 {
       margin: 0;
-      font-size: 1.35rem;
+      font-size: 1.15rem;
       font-weight: 650;
       letter-spacing: -0.02em;
     }
-    .top p { margin: 0.2rem 0 0; color: var(--muted); font-size: 0.88rem; }
-    .gates { display: flex; gap: 0.4rem; flex-wrap: wrap; justify-content: flex-end; }
-    .chip {
+    .page-head .desc {
+      margin: 0.25rem 0 0;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    .actions { display: flex; gap: 0.4rem; flex-wrap: wrap; align-items: center; }
+
+    .btn, .ghost {
+      border-radius: 8px;
+      padding: 0.4rem 0.75rem;
+      cursor: pointer;
+      font-size: 0.8rem;
+      font-weight: 600;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+    }
+    .btn {
+      border: 0;
+      background: linear-gradient(135deg, var(--accent), #c2410c);
+      color: #140a04;
+    }
+    .ghost {
+      border: 1px solid var(--line);
+      background: transparent;
+      color: var(--ink);
+    }
+    .ghost:hover { background: color-mix(in srgb, #fff 4%, transparent); }
+    .linkish {
+      border: 0; background: none; color: var(--accent-2);
+      padding: 0; cursor: pointer; font-size: 0.78rem; font-weight: 600;
+    }
+
+    .kpi {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0.65rem;
+    }
+    @media (max-width: 1100px) { .kpi { grid-template-columns: repeat(2, 1fr); } }
+    .kpi article {
+      background: var(--surface);
+      box-shadow: 0 0 0 1px var(--ring);
+      border-radius: calc(var(--radius) + 2px);
+      padding: 0.85rem 1rem;
+    }
+    .kpi .k { font-size: 0.68rem; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
+    .kpi .v { margin-top: 0.3rem; font: 650 1.45rem/1.1 var(--mono); font-variant-numeric: tabular-nums; }
+
+    .panel {
+      background: var(--surface);
+      box-shadow: 0 0 0 1px var(--ring);
+      border-radius: calc(var(--radius) + 2px);
+      overflow: hidden;
+      min-width: 0;
+    }
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      padding: 0.85rem 1rem;
+      border-bottom: 1px solid var(--line);
+    }
+    .panel-head h2 { margin: 0; font-size: 0.92rem; font-weight: 650; }
+    .panel-head .meta { font-size: 0.72rem; color: var(--muted); }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      flex-wrap: wrap;
+      padding: 0.75rem 1rem;
+      border-bottom: 1px solid var(--line);
+      background: color-mix(in srgb, var(--elevated) 55%, transparent);
+    }
+    .search {
+      position: relative;
+      flex: 1;
+      min-width: 180px;
+      max-width: 420px;
+    }
+    .search::before {
+      content: "⌕";
+      position: absolute;
+      left: 0.7rem;
+      top: 50%;
+      transform: translateY(-52%);
+      color: var(--muted);
+      font-size: 1rem;
+      pointer-events: none;
+    }
+    .search input {
+      width: 100%;
+      padding: 0.55rem 0.75rem 0.55rem 2rem;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--bg);
+      outline: none;
+    }
+    .search input:focus { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+    .filters { display: flex; gap: 0.35rem; flex-wrap: wrap; padding: 0.65rem 1rem; border-bottom: 1px solid var(--line); }
+    .filter {
       display: inline-flex;
       align-items: center;
       gap: 0.35rem;
       border: 1px solid var(--line);
-      border-radius: 4px;
-      padding: 0.28rem 0.55rem;
-      font-size: 0.75rem;
-      font-family: "IBM Plex Mono", monospace;
-      color: var(--muted);
-      background: rgba(0,0,0,0.25);
-    }
-    .chip i {
-      width: 7px; height: 7px; border-radius: 1px; background: var(--line);
-    }
-    .chip.on { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); }
-    .chip.on i { background: var(--ok); }
-    .chip.off { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); }
-    .chip.off i { background: var(--bad); }
-    .content { padding: 1.15rem 1.5rem 2rem; }
-    .panel { display: none; }
-    .panel.active { display: block; }
-    .metrics {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 0.75rem;
-      margin-bottom: 1rem;
-    }
-    @media (max-width: 1100px) { .metrics { grid-template-columns: repeat(2, 1fr); } }
-    .metric {
-      border: 1px solid var(--line);
-      border-radius: 4px;
-      padding: 0.9rem 1rem;
-      background: color-mix(in srgb, var(--panel) 88%, black);
-      position: relative;
-      overflow: hidden;
-    }
-    .metric::before {
-      content: "";
-      position: absolute;
-      left: 0; top: 0; bottom: 0;
-      width: 3px;
-      background: linear-gradient(var(--accent), var(--accent-2));
-    }
-    .metric .k {
-      font-size: 0.72rem;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--muted);
-    }
-    .metric .v {
-      margin-top: 0.35rem;
-      font-size: 1.55rem;
-      font-weight: 650;
-      font-family: "IBM Plex Mono", monospace;
-      letter-spacing: -0.03em;
-    }
-    .grid-2 {
-      display: grid;
-      grid-template-columns: 1.15fr 0.85fr;
-      gap: 0.9rem;
-    }
-    @media (max-width: 980px) { .grid-2 { grid-template-columns: 1fr; } }
-    .card {
-      border: 1px solid var(--line);
-      border-radius: 4px;
-      background: color-mix(in srgb, var(--panel) 90%, black);
-      padding: 1rem;
-      min-height: 200px;
-    }
-    .card h2 {
-      margin: 0 0 0.85rem;
-      font-size: 0.8rem;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      color: var(--muted);
-      font-weight: 550;
-    }
-    .row { display: flex; gap: 0.45rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
-    button.action, a.btn {
-      border: 0;
-      border-radius: 4px;
-      padding: 0.4rem 0.7rem;
-      background: linear-gradient(135deg, var(--accent), #c2410c);
-      color: #140a04;
-      font: 650 0.8rem "Outfit", sans-serif;
-      cursor: pointer;
-      text-decoration: none;
-      display: inline-flex;
-      align-items: center;
-    }
-    button.ghost, a.ghost {
-      border: 1px solid var(--line);
-      border-radius: 4px;
-      padding: 0.4rem 0.7rem;
+      border-radius: 999px;
+      padding: 0.28rem 0.65rem;
       background: transparent;
-      color: var(--ink);
-      font: 550 0.8rem "Outfit", sans-serif;
+      color: var(--muted);
+      font-size: 0.75rem;
+      font-weight: 600;
       cursor: pointer;
-      text-decoration: none;
     }
-    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
-    th, td {
+    .filter[aria-pressed="true"] {
+      color: var(--accent-2);
+      border-color: color-mix(in srgb, var(--accent-2) 40%, var(--line));
+      background: color-mix(in srgb, var(--accent-2) 10%, transparent);
+    }
+    .filter .count {
+      font: 500 0.65rem var(--mono);
+      opacity: 0.85;
+    }
+
+    .table-wrap { overflow: auto; }
+    table.data {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.8rem;
+      min-width: 720px;
+    }
+    table.data th {
       text-align: left;
-      padding: 0.5rem 0.4rem;
+      padding: 0.55rem 1rem;
+      font-size: 0.65rem;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+      background: color-mix(in srgb, #fff 2%, transparent);
       border-bottom: 1px solid var(--line);
+      white-space: nowrap;
+    }
+    table.data td {
+      padding: 0.85rem 1rem;
+      border-bottom: 1px solid color-mix(in srgb, #fff 4%, transparent);
       vertical-align: top;
     }
-    th { color: var(--muted); font-weight: 500; font-size: 0.75rem; letter-spacing: 0.04em; }
-    code, pre {
-      font-family: "IBM Plex Mono", monospace;
-      font-size: 0.78rem;
-    }
-    pre {
-      margin: 0;
-      background: #080b10;
+    table.data tbody tr { cursor: default; }
+    table.data tbody tr:hover { background: color-mix(in srgb, var(--accent-2) 4%, transparent); }
+    table.data tbody tr.is-selected { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+    .cell-title { font-weight: 600; }
+    .cell-sub { margin-top: 0.2rem; font-size: 0.72rem; color: var(--muted); }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+      padding: 0.12rem 0.45rem;
+      border-radius: 6px;
       border: 1px solid var(--line);
-      border-radius: 4px;
-      padding: 0.75rem;
-      overflow: auto;
-      max-height: 320px;
-      color: #c8d2de;
-    }
-    .muted { color: var(--muted); }
-    .err { color: var(--bad); }
-    .empty {
-      padding: 1.5rem 0.5rem;
+      font-size: 0.68rem;
+      font-weight: 600;
+      background: color-mix(in srgb, #fff 2%, transparent);
       color: var(--muted);
-      font-size: 0.9rem;
+      white-space: nowrap;
+    }
+    .pill.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, transparent); background: color-mix(in srgb, var(--ok) 8%, transparent); }
+    .pill.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); background: color-mix(in srgb, var(--warn) 8%, transparent); }
+    .pill.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, transparent); background: color-mix(in srgb, var(--bad) 8%, transparent); }
+    .pill.info { color: var(--accent-2); border-color: color-mix(in srgb, var(--accent-2) 35%, transparent); background: color-mix(in srgb, var(--accent-2) 8%, transparent); }
+    .pill-row { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-bottom: 0.25rem; }
+    .empty {
+      padding: 2.25rem 1rem;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+    .empty strong { display: block; color: var(--ink); margin-bottom: 0.25rem; font-size: 0.95rem; }
+    .strip {
+      display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center;
+      padding: 0.55rem 1rem;
+      border-top: 1px solid var(--line);
+      font-size: 0.72rem; color: var(--muted);
+    }
+    .strip .div { width: 1px; height: 0.9rem; background: var(--line); }
+
+    .event-list { display: flex; flex-direction: column; }
+    .event-item {
+      display: flex; gap: 0.75rem;
+      padding: 0.85rem 1rem;
+      border-bottom: 1px solid var(--line);
+    }
+    .event-item:last-child { border-bottom: 0; }
+    .event-icon {
+      width: 1.75rem; height: 1.75rem; border-radius: 8px;
+      display: grid; place-items: center;
+      background: color-mix(in srgb, var(--accent-2) 12%, transparent);
+      color: var(--accent-2); font-size: 0.75rem; flex-shrink: 0;
+    }
+    .event-title { font-size: 0.85rem; font-weight: 600; }
+    .event-desc { margin: 0.15rem 0 0; font-size: 0.75rem; color: var(--muted); }
+    .event-time { margin-left: auto; font: 500 0.65rem var(--mono); color: var(--muted); white-space: nowrap; }
+
+    details.raw {
+      margin-top: 0.85rem;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--bg);
+    }
+    details.raw summary {
+      cursor: pointer;
+      padding: 0.55rem 0.75rem;
+      font-size: 0.75rem;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    pre.dump {
+      margin: 0;
+      padding: 0.75rem;
+      max-height: 280px;
+      overflow: auto;
+      border-top: 1px solid var(--line);
+      font: 400 0.72rem/1.45 var(--mono);
+      color: #c8d2de;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    dialog.drawer {
+      border: 0;
+      margin: 0 0 0 auto;
+      height: 100vh;
+      width: min(440px, 100vw);
+      max-width: 100vw;
+      padding: 0;
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: -16px 0 40px rgba(0,0,0,0.35);
+    }
+    dialog.drawer::backdrop { background: rgba(0,0,0,0.45); backdrop-filter: blur(2px); }
+    .drawer-head {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem;
+      padding: 1rem 1rem 0.85rem;
+      border-bottom: 1px solid var(--line);
+    }
+    .drawer-head h3 { margin: 0; font-size: 0.95rem; font-weight: 650; word-break: break-all; }
+    .drawer-body { padding: 1rem; overflow: auto; max-height: calc(100vh - 5rem); }
+    .stat-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 0.5rem;
+      margin-bottom: 1rem;
+    }
+    .stat-grid div {
+      background: var(--elevated);
+      border-radius: 8px;
+      padding: 0.65rem 0.7rem;
+      box-shadow: 0 0 0 1px var(--ring);
+    }
+    .stat-grid .k { font-size: 0.65rem; color: var(--muted); }
+    .stat-grid .v { margin-top: 0.2rem; font: 600 0.85rem var(--mono); }
+
+    @media (max-width: 860px) {
+      .shell { flex-direction: column; }
+      .sidebar { width: 100%; border-right: 0; border-bottom: 1px solid var(--line); }
+      .nav { display: flex; flex-wrap: wrap; gap: 0.25rem; padding-bottom: 0.75rem; }
+      .nav-group { margin: 0; flex: 1 1 auto; }
+      .nav-label { display: none; }
+      .nav button { width: auto; }
+      .side-foot { grid-template-columns: 1fr 1fr; }
     }
   </style>
 </head>
 <body>
-  <div class="app">
-    <aside class="side">
+  <div class="shell">
+    <aside class="sidebar" aria-label="主导航">
       <div class="brand">
         <img src="/console/assets/brand/oriole-strike-icon-128.png" alt="" />
         <div>
@@ -276,132 +456,264 @@
         </div>
       </div>
       <nav class="nav" id="nav">
-        <button type="button" class="active" data-panel="overview">总览</button>
-        <button type="button" data-panel="sessions">会话</button>
-        <button type="button" data-panel="approvals">L4 审批</button>
-        <button type="button" data-panel="intel">资产情报</button>
-        <button type="button" data-panel="nodes">节点 / 配置</button>
-        <button type="button" data-panel="plugins">插件目录</button>
-        <button type="button" data-panel="audit">审计</button>
+        <div class="nav-group">
+          <div class="nav-label">运营</div>
+          <button type="button" class="active" data-panel="overview"><span class="dot"></span>总览</button>
+          <button type="button" data-panel="sessions"><span class="dot"></span>会话</button>
+          <button type="button" data-panel="intel"><span class="dot"></span>开放目录</button>
+          <button type="button" data-panel="approvals"><span class="dot"></span>L4 审批</button>
+        </div>
+        <div class="nav-group">
+          <div class="nav-label">系统</div>
+          <button type="button" data-panel="nodes"><span class="dot"></span>节点</button>
+          <button type="button" data-panel="config"><span class="dot"></span>配置</button>
+          <button type="button" data-panel="plugins"><span class="dot"></span>插件</button>
+          <button type="button" data-panel="audit"><span class="dot"></span>审计</button>
+        </div>
       </nav>
       <div class="side-foot">
-        <button type="button" class="ghost" onclick="refreshAll()">刷新全部</button>
-        <button type="button" class="ghost" onclick="logout()">退出登录</button>
+        <button type="button" class="ghost" onclick="refreshCurrent()">刷新当前</button>
+        <button type="button" class="ghost" onclick="logout()">退出</button>
       </div>
     </aside>
 
     <div class="main">
-      <header class="top">
-        <div>
-          <h1 id="pageTitle">总览</h1>
-          <p>管理面 · 仅 127.0.0.1 / 管理网 · 诱饵面勿暴露此口</p>
-        </div>
-        <div class="gates" id="gates">加载中…</div>
+      <header class="topbar">
+        <div class="conn" id="connection"><i></i><span>连接中…</span></div>
+        <div class="gates" id="gates"></div>
       </header>
 
-      <div class="content">
-        <section class="panel active" id="panel-overview">
-          <div class="metrics" id="kpiMetrics"></div>
-          <div class="card">
-            <h2>KPI 原始</h2>
-            <div class="row"><button type="button" class="ghost" onclick="loadKpi()">刷新 KPI</button></div>
-            <pre id="kpi">{}</pre>
+      <section class="page active" id="page-overview">
+        <div class="page-head">
+          <div>
+            <h1>总览</h1>
+            <p class="desc">蜜网全局状态 · 管理面仅限本机 / 管理网</p>
           </div>
-        </section>
+          <div class="actions">
+            <button type="button" class="ghost" onclick="loadOverview()">刷新</button>
+          </div>
+        </div>
+        <div class="kpi" id="kpiMetrics"></div>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>运行摘要</h2>
+            <span class="meta" id="overviewMeta">—</span>
+          </div>
+          <div id="overviewNotes" class="empty"><strong>加载中</strong>正在读取健康检查与 KPI</div>
+          <details class="raw" style="margin:0;border:0;border-radius:0;border-top:1px solid var(--line)">
+            <summary>原始 KPI JSON</summary>
+            <pre class="dump" id="kpi">{}</pre>
+          </details>
+        </div>
+      </section>
 
-        <section class="panel" id="panel-sessions">
-          <div class="grid-2">
-            <div class="card">
-              <h2>Sessions</h2>
-              <div class="row"><button type="button" class="action" onclick="loadSessions()">刷新</button></div>
-              <div id="sessions"><p class="empty">暂无会话</p></div>
+      <section class="page" id="page-sessions">
+        <div class="page-head">
+          <div>
+            <h1>会话</h1>
+            <p class="desc">边缘会话列表 · 点击行查看时间线与封存</p>
+          </div>
+          <div class="actions">
+            <button type="button" class="ghost" onclick="loadSessions()">刷新</button>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="toolbar">
+            <label class="search"><input id="sessionSearch" type="search" placeholder="搜索会话 ID、入口、角色…" /></label>
+            <span class="muted" style="font-size:0.72rem" id="sessionFilterNote">全部会话</span>
+          </div>
+          <div class="filters" id="sessionFilters" aria-label="会话筛选"></div>
+          <div class="table-wrap" id="sessionsTable"></div>
+          <div class="strip">
+            <span id="sessionCount">0 条</span>
+            <span class="div"></span>
+            <span>自动刷新关闭 · 手动刷新</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="page" id="page-intel">
+        <div class="page-head">
+          <div>
+            <h1>开放目录监控</h1>
+            <p class="desc">候选目录 · 研判 · 订阅监控 · 告警时间线</p>
+          </div>
+          <div class="actions">
+            <button type="button" class="btn" onclick="runDiscovery()">Demo 发现</button>
+            <button type="button" class="ghost" onclick="runMonitor()">跑监控</button>
+            <button type="button" class="ghost" onclick="loadIntelPage()">刷新</button>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>目录结果</h2>
+              <div class="meta" id="intelResultNote">本地候选</div>
             </div>
-            <div class="card">
-              <h2>Timeline / Detail</h2>
-              <div id="detail"><p class="empty">选择左侧会话</p></div>
-            </div>
+            <span class="meta mono" id="intelTotal">0</span>
           </div>
-        </section>
+          <div class="toolbar">
+            <label class="search"><input id="intelSearch" type="search" placeholder="搜索 URL、来源、指纹…" /></label>
+          </div>
+          <div class="filters" id="intelFilters" aria-label="目录状态"></div>
+          <div class="table-wrap" id="intelTable"></div>
+          <div class="strip">
+            <span>刷新仅读已持久化候选</span>
+            <span class="div"></span>
+            <span id="intelStrip">—</span>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>监控告警</h2>
+            <span class="meta" id="alertMeta">0 条</span>
+          </div>
+          <div id="intelAlerts" class="event-list"></div>
+        </div>
+      </section>
 
-        <section class="panel" id="panel-approvals">
-          <div class="card">
-            <h2>L4 Approvals</h2>
-            <div class="row"><button type="button" class="action" onclick="loadApprovals()">刷新审批</button></div>
-            <div id="approvals"><p class="empty">无审批记录</p></div>
+      <section class="page" id="page-approvals">
+        <div class="page-head">
+          <div>
+            <h1>L4 审批</h1>
+            <p class="desc">高危反制路径 · 批准后可武装执行</p>
           </div>
-        </section>
+          <div class="actions">
+            <button type="button" class="ghost" onclick="loadApprovals()">刷新</button>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="filters" id="approvalFilters" aria-label="审批状态"></div>
+          <div class="table-wrap" id="approvalsTable"></div>
+        </div>
+      </section>
 
-        <section class="panel" id="panel-intel">
-          <div class="card">
-            <h2>Asset Intel / OpenDir</h2>
-            <div class="row">
-              <button type="button" class="action" onclick="runDiscovery()">Demo 发现</button>
-              <button type="button" class="ghost" onclick="loadIntel()">刷新列表</button>
-              <button type="button" class="ghost" onclick="runMonitor()">跑监控</button>
-              <button type="button" class="ghost" onclick="loadAlerts()">告警</button>
-            </div>
-            <div id="intel"><p class="empty">暂无情报候选</p></div>
-            <pre id="intelAlerts" style="margin-top:.85rem">[]</pre>
+      <section class="page" id="page-nodes">
+        <div class="page-head">
+          <div>
+            <h1>节点</h1>
+            <p class="desc">已注册 edge / worker · 在线状态</p>
           </div>
-        </section>
+          <div class="actions">
+            <button type="button" class="ghost" onclick="loadNodes()">刷新</button>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="table-wrap" id="nodesTable"></div>
+        </div>
+      </section>
 
-        <section class="panel" id="panel-nodes">
-          <div class="grid-2">
-            <div class="card">
-              <h2>Nodes</h2>
-              <div class="row">
-                <button type="button" class="ghost" onclick="loadNodes()">刷新节点</button>
-                <button type="button" class="action" onclick="publishConfig()">发布默认配置</button>
-              </div>
-              <div id="nodes"><p class="empty">暂无注册节点</p></div>
-            </div>
-            <div class="card">
-              <h2>Active Config</h2>
-              <div class="row"><button type="button" class="ghost" onclick="loadConfig()">刷新配置</button></div>
-              <pre id="configActive">{}</pre>
-            </div>
+      <section class="page" id="page-config">
+        <div class="page-head">
+          <div>
+            <h1>配置</h1>
+            <p class="desc">当前生效配置版本</p>
           </div>
-        </section>
+          <div class="actions">
+            <button type="button" class="btn" onclick="publishConfig()">发布默认配置</button>
+            <button type="button" class="ghost" onclick="loadConfig()">刷新</button>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Active Config</h2><span class="meta" id="configMeta">—</span></div>
+          <pre class="dump" id="configActive" style="border:0;max-height:none">{}</pre>
+        </div>
+      </section>
 
-        <section class="panel" id="panel-plugins">
-          <div class="card">
-            <h2>Plugin Catalog</h2>
-            <div class="row"><button type="button" class="ghost" onclick="loadPlugins()">刷新目录</button></div>
-            <pre id="plugins">{}</pre>
+      <section class="page" id="page-plugins">
+        <div class="page-head">
+          <div>
+            <h1>插件</h1>
+            <p class="desc">插件目录与签名校验状态</p>
           </div>
-        </section>
+          <div class="actions">
+            <button type="button" class="ghost" onclick="loadPlugins()">刷新</button>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>Catalog</h2></div>
+          <pre class="dump" id="plugins" style="border:0;max-height:none">{}</pre>
+        </div>
+      </section>
 
-        <section class="panel" id="panel-audit">
-          <div class="card">
-            <h2>Audit</h2>
-            <div class="row"><button type="button" class="ghost" onclick="loadAudit()">刷新审计</button></div>
-            <pre id="audit">[]</pre>
+      <section class="page" id="page-audit">
+        <div class="page-head">
+          <div>
+            <h1>审计</h1>
+            <p class="desc">近期管理面操作记录</p>
           </div>
-        </section>
-      </div>
+          <div class="actions">
+            <button type="button" class="ghost" onclick="loadAudit()">刷新</button>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2>最近事件</h2><span class="meta" id="auditMeta">—</span></div>
+          <div id="auditList" class="event-list"></div>
+          <details class="raw" style="margin:0;border:0;border-radius:0;border-top:1px solid var(--line)">
+            <summary>原始审计 JSON</summary>
+            <pre class="dump" id="audit">[]</pre>
+          </details>
+        </div>
+      </section>
     </div>
   </div>
 
+  <dialog class="drawer" id="sessionDrawer">
+    <div class="drawer-head">
+      <div>
+        <div class="muted" style="font-size:0.7rem;margin-bottom:0.25rem">SESSION</div>
+        <h3 class="mono" id="drawerTitle">—</h3>
+      </div>
+      <button type="button" class="ghost" onclick="closeDrawer()">关闭</button>
+    </div>
+    <div class="drawer-body" id="drawerBody"></div>
+  </dialog>
+
   <script>
     const tokenKey = "oriole_admin_token";
-    const titles = {
-      overview: "总览",
-      sessions: "会话",
-      approvals: "L4 审批",
-      intel: "资产情报",
-      nodes: "节点 / 配置",
-      plugins: "插件目录",
-      audit: "审计",
+    let currentPanel = "overview";
+    let sessionsCache = [];
+    let sessionFilter = "all";
+    let intelCache = [];
+    let intelFilter = "all";
+    let approvalsCache = [];
+    let approvalFilter = "all";
+
+    const pageLoaders = {
+      overview: () => loadOverview(),
+      sessions: () => loadSessions(),
+      intel: () => loadIntelPage(),
+      approvals: () => loadApprovals(),
+      nodes: () => loadNodes(),
+      config: () => loadConfig(),
+      plugins: () => loadPlugins(),
+      audit: () => loadAudit(),
     };
 
     document.getElementById("nav").addEventListener("click", (e) => {
       const btn = e.target.closest("button[data-panel]");
       if (!btn) return;
-      const id = btn.dataset.panel;
-      document.querySelectorAll(".nav button").forEach((b) => b.classList.toggle("active", b === btn));
-      document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === "panel-" + id));
-      document.getElementById("pageTitle").textContent = titles[id] || id;
+      showPanel(btn.dataset.panel);
     });
+    document.getElementById("sessionSearch").addEventListener("input", () => renderSessions());
+    document.getElementById("intelSearch").addEventListener("input", () => renderIntel());
+
+    function showPanel(id) {
+      currentPanel = id;
+      document.querySelectorAll(".nav button").forEach((b) => b.classList.toggle("active", b.dataset.panel === id));
+      document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === "page-" + id));
+      const loader = pageLoaders[id];
+      if (loader) loader().catch(showTopError);
+    }
+
+    function refreshCurrent() {
+      const loader = pageLoaders[currentPanel];
+      return Promise.all([loadHealth(), loader ? loader() : Promise.resolve()]).catch(showTopError);
+    }
+
+    function showTopError(e) {
+      setConnection(false, e.message || String(e));
+    }
 
     function authHeaders(extra) {
       const h = Object.assign({ "Content-Type": "application/json" }, extra || {});
@@ -411,8 +723,7 @@
     }
     const api = (path, opts) => {
       opts = opts || {};
-      const headers = authHeaders(opts.headers || {});
-      return fetch(path, Object.assign({}, opts, { headers, credentials: "same-origin" })).then(async (r) => {
+      return fetch(path, Object.assign({}, opts, { headers: authHeaders(opts.headers || {}), credentials: "same-origin" })).then(async (r) => {
         if (r.status === 401) {
           localStorage.removeItem(tokenKey);
           location.href = "/console/login.html";
@@ -430,29 +741,65 @@
       location.href = "/console/login.html";
     }
 
-    async function loadHealth() {
-      const h = await api("/health");
-      const f = h.features || {};
-      document.getElementById("gates").innerHTML = [
-        chip("deception", f.deception),
-        chip("L3", f.l3),
-        chip("L4", f.l4),
-        chip("auth", f.auth !== false),
-        `<span class="chip">${h.env || "?"} · ${h.store || "?"}</span>`,
-        `<span class="chip">nodes ${(h.nodes && h.nodes.online) || 0}/${(h.nodes && h.nodes.total) || 0}</span>`,
-      ].join("");
-    }
-    function chip(name, on) {
-      return `<span class="chip ${on ? "on" : "off"}"><i></i>${name} ${on ? "ON" : "OFF"}</span>`;
+    function setConnection(ok, text) {
+      const el = document.getElementById("connection");
+      el.classList.toggle("offline", !ok);
+      el.querySelector("span").textContent = text || (ok ? "已连接" : "离线");
     }
 
-    async function loadKpi() {
-      const k = await api("/v1/kpi");
+    function chip(name, on) {
+      return `<span class="chip ${on ? "on" : "off"}">${name} ${on ? "ON" : "OFF"}</span>`;
+    }
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    }
+    function shortId(id) {
+      const s = String(id || "");
+      return s.length > 10 ? s.slice(0, 8) + "…" : s;
+    }
+    function emptyBox(title, desc) {
+      return `<div class="empty"><strong>${esc(title)}</strong>${esc(desc || "")}</div>`;
+    }
+    function pill(text, kind) {
+      return `<span class="pill ${kind || ""}">${esc(text)}</span>`;
+    }
+    function filterButtons(el, items, active, onPick) {
+      el.innerHTML = items.map(([key, label, count]) =>
+        `<button type="button" class="filter" data-key="${esc(key)}" aria-pressed="${key === active}">${esc(label)} <span class="count">${count}</span></button>`
+      ).join("");
+      el.onclick = (e) => {
+        const b = e.target.closest("button[data-key]");
+        if (!b) return;
+        onPick(b.dataset.key);
+      };
+    }
+
+    async function loadHealth() {
+      try {
+        const h = await api("/health");
+        const f = h.features || {};
+        setConnection(true, `${h.env || "ok"} · ${h.store || "store"}`);
+        document.getElementById("gates").innerHTML = [
+          chip("surface", f.deception),
+          chip("L3", f.l3),
+          chip("L4", f.l4),
+          chip("auth", f.auth !== false),
+          `<span class="chip">nodes ${(h.nodes && h.nodes.online) || 0}/${(h.nodes && h.nodes.total) || 0}</span>`,
+        ].join("");
+        return h;
+      } catch (e) {
+        setConnection(false, e.message || "连接失败");
+        throw e;
+      }
+    }
+
+    async function loadOverview() {
+      const [h, k] = await Promise.all([loadHealth(), api("/v1/kpi")]);
       document.getElementById("kpi").textContent = JSON.stringify(k, null, 2);
       const items = [
         ["Sessions", k.sessions],
         ["LLM Agent", k.llm_agent_sessions],
-        ["Tripwire", k.tripwire_hits],
+        ["Forensics", k.tripwire_hits],
         ["SSH Login", k.ssh_logins],
         ["Enroll", k.enroll_count],
         ["L4 Armed", k.l4_armed],
@@ -460,45 +807,130 @@
         ["Cred Reuse", k.credential_reuses],
       ];
       document.getElementById("kpiMetrics").innerHTML = items.map(([label, val]) =>
-        `<div class="metric"><div class="k">${label}</div><div class="v">${val ?? "—"}</div></div>`
+        `<article><div class="k">${label}</div><div class="v">${val ?? "—"}</div></article>`
       ).join("");
+      document.getElementById("overviewMeta").textContent =
+        `store ${(h && h.store) || "?"} · nodes ${((h && h.nodes && h.nodes.online) || 0)}/${((h && h.nodes && h.nodes.total) || 0)}`;
+      document.getElementById("overviewNotes").innerHTML =
+        `<div class="empty" style="padding:1.25rem 1rem;text-align:left">` +
+        `<strong>运营提示</strong>` +
+        `Console 仅限管理网。会话页查看研判 / 时间线；开放目录页管理候选与监控告警；L4 需审批后武装。</div>`;
     }
 
     async function loadSessions() {
-      const list = await api("/v1/sessions");
-      const el = document.getElementById("sessions");
-      if (!list.length) { el.innerHTML = `<p class="empty">暂无会话</p>`; return; }
-      el.innerHTML = `<table><thead><tr><th>Session</th><th>Role</th><th>SPRT</th><th></th></tr></thead><tbody>` +
-        list.map((s) => {
-          const role = (s.classification || {}).role || "?";
-          const sprt = ((s.meta || {}).sprt || {}).decision || "—";
-          return `<tr>
-            <td><code>${s.session_id.slice(0, 8)}…</code><br/><span class="muted">${s.ingress}</span></td>
-            <td>${role}<br/><span class="muted">p_ai ${(s.classification || {}).p_ai ?? "—"}</span></td>
-            <td>${sprt}</td>
-            <td>
-              <button class="ghost" onclick='showSession(${JSON.stringify(s.session_id)})'>查看</button>
-              <button class="action" onclick='requestL4(${JSON.stringify(s.session_id)})'>申请 L4</button>
-            </td>
-          </tr>`;
-        }).join("") + `</tbody></table>`;
+      sessionsCache = await api("/v1/sessions");
+      renderSessions();
+    }
+    function renderSessions() {
+      const q = (document.getElementById("sessionSearch").value || "").trim().toLowerCase();
+      const roles = {};
+      sessionsCache.forEach((s) => {
+        const role = ((s.classification || {}).role || "unknown");
+        roles[role] = (roles[role] || 0) + 1;
+      });
+      const facets = [["all", "全部", sessionsCache.length], ...Object.keys(roles).sort().map((r) => [r, r, roles[r]])];
+      filterButtons(document.getElementById("sessionFilters"), facets, sessionFilter, (key) => {
+        sessionFilter = key;
+        renderSessions();
+      });
+      let list = sessionsCache.slice();
+      if (sessionFilter !== "all") list = list.filter((s) => ((s.classification || {}).role || "unknown") === sessionFilter);
+      if (q) {
+        list = list.filter((s) => {
+          const blob = [s.session_id, s.ingress, (s.classification || {}).role, JSON.stringify(s.meta || {})].join(" ").toLowerCase();
+          return blob.includes(q);
+        });
+      }
+      document.getElementById("sessionFilterNote").textContent =
+        sessionFilter === "all" ? "全部会话" : `角色 · ${sessionFilter}`;
+      document.getElementById("sessionCount").textContent = `${list.length} / ${sessionsCache.length} 条`;
+      const el = document.getElementById("sessionsTable");
+      if (!list.length) {
+        el.innerHTML = emptyBox("暂无会话", "边缘尚无命中，或筛选条件过窄");
+        return;
+      }
+      el.innerHTML = `<table class="data"><thead><tr>
+        <th>会话 / 入口</th><th>研判</th><th>SPRT</th><th>操作</th>
+      </tr></thead><tbody>` + list.map((s) => {
+        const role = (s.classification || {}).role || "?";
+        const pAi = (s.classification || {}).p_ai;
+        const sprt = ((s.meta || {}).sprt || {}).decision || "—";
+        const roleKind = role === "llm_agent" ? "info" : (role === "human" ? "ok" : "warn");
+        return `<tr data-sid="${esc(s.session_id)}">
+          <td>
+            <div class="cell-title mono">${esc(shortId(s.session_id))}</div>
+            <div class="cell-sub">${esc(s.ingress || "—")}</div>
+          </td>
+          <td>
+            <div class="pill-row">${pill(role, roleKind)}${pAi != null ? pill("p_ai " + pAi, "") : ""}</div>
+          </td>
+          <td>${pill(sprt, sprt === "H1" ? "bad" : (sprt === "H0" ? "ok" : "warn"))}</td>
+          <td>
+            <button type="button" class="linkish" data-act="view">详情</button>
+            ·
+            <button type="button" class="linkish" data-act="l4">申请 L4</button>
+          </td>
+        </tr>`;
+      }).join("") + `</tbody></table>`;
+      el.querySelector("tbody").onclick = (e) => {
+        const tr = e.target.closest("tr[data-sid]");
+        if (!tr) return;
+        const act = e.target.closest("[data-act]");
+        const id = tr.dataset.sid;
+        if (act && act.dataset.act === "l4") { requestL4(id); return; }
+        showSession(id);
+      };
     }
 
     async function showSession(id) {
-      document.querySelector('[data-panel="sessions"]').click();
+      showPanel("sessions");
+      const drawer = document.getElementById("sessionDrawer");
+      document.getElementById("drawerTitle").textContent = id;
+      document.getElementById("drawerBody").innerHTML = `<div class="empty">加载中…</div>`;
+      if (!drawer.open) drawer.showModal();
       const [sess, tl] = await Promise.all([
         api(`/v1/sessions/${id}`),
         api(`/v1/sessions/${id}/timeline`),
       ]);
-      document.getElementById("detail").innerHTML = `
-        <p><code>${id}</code></p>
-        <pre>${JSON.stringify({ classification: sess.classification, meta: sess.meta }, null, 2)}</pre>
-        <h2 style="margin:1rem 0 .5rem;font-size:.8rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)">Timeline</h2>
-        <pre>${JSON.stringify(tl, null, 2)}</pre>
-        <div class="row" style="margin-top:.75rem">
-          <a class="btn" href="/v1/sessions/${id}/report?format=markdown" target="_blank">导出 Markdown</a>
-          <button class="action" onclick='sealReport(${JSON.stringify(id)})'>加签封存</button>
-        </div>`;
+      const role = (sess.classification || {}).role || "—";
+      const pAi = (sess.classification || {}).p_ai ?? "—";
+      const sprt = ((sess.meta || {}).sprt || {}).decision || "—";
+      const events = Array.isArray(tl) ? tl : (tl.events || tl.items || []);
+      const timelineHtml = (!events || !events.length)
+        ? emptyBox("无时间线", "该会话尚无事件")
+        : `<div class="event-list">` + [...events].reverse().slice(0, 40).map((ev) => {
+            const title = ev.type || ev.event || ev.kind || "event";
+            const when = (ev.ts || ev.time || ev.created_at || "").toString().slice(0, 19);
+            const desc = ev.summary || ev.message || ev.path || ev.tool || "";
+            return `<article class="event-item">
+              <div class="event-icon">●</div>
+              <div style="min-width:0;flex:1">
+                <div class="event-title">${esc(title)}</div>
+                <p class="event-desc mono">${esc(desc)}</p>
+              </div>
+              <time class="event-time">${esc(when)}</time>
+            </article>`;
+          }).join("") + `</div>`;
+      document.getElementById("drawerBody").innerHTML = `
+        <div class="stat-grid">
+          <div><div class="k">角色</div><div class="v">${esc(role)}</div></div>
+          <div><div class="k">p_ai</div><div class="v">${esc(pAi)}</div></div>
+          <div><div class="k">SPRT</div><div class="v">${esc(sprt)}</div></div>
+        </div>
+        <div class="actions" style="margin-bottom:1rem">
+          <a class="btn" href="/v1/sessions/${encodeURIComponent(id)}/report?format=markdown" target="_blank">导出 Markdown</a>
+          <button type="button" class="ghost" onclick='sealReport(${JSON.stringify(id)})'>加签封存</button>
+          <button type="button" class="ghost" onclick='requestL4(${JSON.stringify(id)})'>申请 L4</button>
+        </div>
+        <h2 style="margin:0 0 .65rem;font-size:.85rem">时间线</h2>
+        ${timelineHtml}
+        <details class="raw">
+          <summary>分类 / Meta 原始数据</summary>
+          <pre class="dump">${esc(JSON.stringify({ classification: sess.classification, meta: sess.meta }, null, 2))}</pre>
+        </details>`;
+    }
+    function closeDrawer() {
+      document.getElementById("sessionDrawer").close();
     }
 
     async function sealReport(id) {
@@ -513,26 +945,56 @@
         body: JSON.stringify({ session_id: sessionId, path_id: "mcp_tool_chain", reason: "console" }),
       });
       alert(`已创建审批 ${rec.id}`);
-      document.querySelector('[data-panel="approvals"]').click();
+      showPanel("approvals");
       loadApprovals();
     }
 
     async function loadApprovals() {
-      const list = await api("/v1/counter/approvals");
-      const el = document.getElementById("approvals");
-      if (!list.length) { el.innerHTML = `<p class="empty">无审批记录</p>`; return; }
-      el.innerHTML = `<table><thead><tr><th>Path</th><th>Session</th><th>Status</th><th></th></tr></thead><tbody>` +
-        list.map((a) => `<tr>
-          <td>${a.path_id}</td>
-          <td><code>${a.session_id.slice(0, 8)}…</code></td>
-          <td>${a.status}</td>
-          <td>${a.status === "pending" ? `
-            <button class="action" onclick='decide(${JSON.stringify(a.id)}, "approved")'>批准</button>
-            <button class="ghost" onclick='decide(${JSON.stringify(a.id)}, "denied")'>拒绝</button>
-            <button class="ghost" onclick='arm(${JSON.stringify(a.session_id)}, ${JSON.stringify(a.path_id)})'>武装</button>
-          ` : (a.status === "approved" ? `<button class="action" onclick='arm(${JSON.stringify(a.session_id)}, ${JSON.stringify(a.path_id)})'>武装</button>` : "")}
-          </td>
-        </tr>`).join("") + `</tbody></table>`;
+      approvalsCache = await api("/v1/counter/approvals");
+      renderApprovals();
+    }
+    function renderApprovals() {
+      const counts = { all: approvalsCache.length, pending: 0, approved: 0, denied: 0 };
+      approvalsCache.forEach((a) => { if (counts[a.status] != null) counts[a.status]++; });
+      filterButtons(
+        document.getElementById("approvalFilters"),
+        [["all","全部",counts.all],["pending","待审",counts.pending],["approved","已批",counts.approved],["denied","拒绝",counts.denied]],
+        approvalFilter,
+        (key) => { approvalFilter = key; renderApprovals(); }
+      );
+      let list = approvalsCache;
+      if (approvalFilter !== "all") list = list.filter((a) => a.status === approvalFilter);
+      const el = document.getElementById("approvalsTable");
+      if (!list.length) {
+        el.innerHTML = emptyBox("无审批记录", "从会话页申请 L4 后会出现在这里");
+        return;
+      }
+      el.innerHTML = `<table class="data"><thead><tr>
+        <th>路径</th><th>会话</th><th>状态</th><th>操作</th>
+      </tr></thead><tbody>` + list.map((a) => {
+        const st = a.status === "pending" ? "warn" : (a.status === "approved" ? "ok" : "bad");
+        const ops = a.status === "pending"
+          ? `<button type="button" class="linkish" data-act="approve">批准</button> ·
+             <button type="button" class="linkish" data-act="deny">拒绝</button> ·
+             <button type="button" class="linkish" data-act="arm">武装</button>`
+          : (a.status === "approved"
+            ? `<button type="button" class="linkish" data-act="arm">武装</button>`
+            : `<span class="muted">—</span>`);
+        return `<tr data-id="${esc(a.id)}" data-sid="${esc(a.session_id)}" data-path="${esc(a.path_id)}">
+          <td><div class="cell-title">${esc(a.path_id)}</div></td>
+          <td class="mono">${esc(shortId(a.session_id))}</td>
+          <td>${pill(a.status, st)}</td>
+          <td>${ops}</td>
+        </tr>`;
+      }).join("") + `</tbody></table>`;
+      el.querySelector("tbody").onclick = (e) => {
+        const tr = e.target.closest("tr[data-id]");
+        const act = e.target.closest("[data-act]");
+        if (!tr || !act) return;
+        if (act.dataset.act === "approve") decide(tr.dataset.id, "approved");
+        if (act.dataset.act === "deny") decide(tr.dataset.id, "denied");
+        if (act.dataset.act === "arm") arm(tr.dataset.sid, tr.dataset.path);
+      };
     }
 
     async function decide(id, status) {
@@ -555,37 +1017,84 @@
       showSession(sessionId);
     }
 
-    async function loadAudit() {
-      const rows = await api("/v1/audit");
-      document.getElementById("audit").textContent = JSON.stringify(rows.slice(0, 40), null, 2);
+    async function loadIntelPage() {
+      await Promise.all([loadIntel(), loadAlerts()]);
     }
-
     async function runDiscovery() {
       await api("/v1/intel/discovery/search", {
         method: "POST",
         body: JSON.stringify({ query: "opendir", sources: ["demo"], limit: 5, nominate: true }),
       });
-      loadIntel();
+      loadIntelPage();
     }
-
     async function loadIntel() {
-      const list = await api("/v1/intel/candidates");
-      const el = document.getElementById("intel");
-      if (!list.length) { el.innerHTML = `<p class="empty">暂无情报候选</p>`; return; }
-      el.innerHTML = `<table><thead><tr><th>URL</th><th>Status</th><th>Hits</th><th></th></tr></thead><tbody>` +
-        list.slice(0, 30).map((i) => {
-          const hits = ((i.fingerprint || {}).hits || []).map((h) => h.name).join(", ") || "—";
-          return `<tr>
-            <td><code>${(i.url || "").slice(0, 48)}</code><br/><span class="muted">${i.source}</span></td>
-            <td>${i.status}<br/><span class="muted">${i.review_state}</span></td>
-            <td>${hits}</td>
-            <td>
-              <button class="ghost" onclick='analyzeIntel(${JSON.stringify(i.id)})'>分析</button>
-              <button class="ghost" onclick='reviewIntel(${JSON.stringify(i.id)}, "useful")'>有用</button>
-              <button class="action" onclick='watchIntel(${JSON.stringify(i.id)})'>监控</button>
-            </td>
-          </tr>`;
-        }).join("") + `</tbody></table>`;
+      intelCache = await api("/v1/intel/candidates");
+      renderIntel();
+    }
+    function renderIntel() {
+      const q = (document.getElementById("intelSearch").value || "").trim().toLowerCase();
+      const statuses = {};
+      intelCache.forEach((i) => {
+        const st = i.status || i.review_state || "unknown";
+        statuses[st] = (statuses[st] || 0) + 1;
+      });
+      const facets = [["all", "全部", intelCache.length], ...Object.keys(statuses).sort().map((s) => [s, s, statuses[s]])];
+      filterButtons(document.getElementById("intelFilters"), facets, intelFilter, (key) => {
+        intelFilter = key;
+        renderIntel();
+      });
+      let list = intelCache.slice();
+      if (intelFilter !== "all") {
+        list = list.filter((i) => (i.status || i.review_state || "unknown") === intelFilter);
+      }
+      if (q) {
+        list = list.filter((i) => {
+          const hits = ((i.fingerprint || {}).hits || []).map((h) => h.name).join(" ");
+          return [i.url, i.source, i.status, i.review_state, hits].join(" ").toLowerCase().includes(q);
+        });
+      }
+      document.getElementById("intelTotal").textContent = String(list.length);
+      document.getElementById("intelResultNote").textContent =
+        intelFilter === "all" ? "全部候选" : `状态 · ${intelFilter}`;
+      document.getElementById("intelStrip").textContent = `显示 ${list.length} / ${intelCache.length}`;
+      const el = document.getElementById("intelTable");
+      if (!list.length) {
+        el.innerHTML = emptyBox("暂无情报候选", "可点「Demo 发现」生成样例，或接入真实源");
+        return;
+      }
+      el.innerHTML = `<table class="data"><thead><tr>
+        <th>目标目录</th><th>研判摘要</th><th>指纹</th><th>状态</th><th>操作</th>
+      </tr></thead><tbody>` + list.slice(0, 80).map((i) => {
+        const hits = ((i.fingerprint || {}).hits || []).map((h) => h.name);
+        const st = i.status || "—";
+        const review = i.review_state || "—";
+        return `<tr data-id="${esc(i.id)}">
+          <td>
+            <button type="button" class="linkish mono" style="font-size:0.78rem" title="${esc(i.url)}">${esc((i.url || "").slice(0, 56))}</button>
+            <div class="cell-sub">${esc(i.source || "—")}</div>
+          </td>
+          <td>
+            <div class="pill-row">${pill(st, st === "watched" ? "ok" : "info")}${pill(review, review === "useful" ? "ok" : "warn")}</div>
+            <div class="cell-sub">${esc((i.summary || i.note || "").toString().slice(0, 80) || "—")}</div>
+          </td>
+          <td>${hits.length ? hits.slice(0, 3).map((h) => pill(h, "")).join(" ") : "<span class='muted'>—</span>"}</td>
+          <td>${pill(review === "useful" ? "监控候选" : "待研判", review === "useful" ? "ok" : "warn")}</td>
+          <td>
+            <button type="button" class="linkish" data-act="analyze">分析</button> ·
+            <button type="button" class="linkish" data-act="useful">有用</button> ·
+            <button type="button" class="linkish" data-act="watch">监控</button>
+          </td>
+        </tr>`;
+      }).join("") + `</tbody></table>`;
+      el.querySelector("tbody").onclick = (e) => {
+        const tr = e.target.closest("tr[data-id]");
+        const act = e.target.closest("[data-act]");
+        if (!tr || !act) return;
+        const id = tr.dataset.id;
+        if (act.dataset.act === "analyze") analyzeIntel(id);
+        if (act.dataset.act === "useful") reviewIntel(id, "useful");
+        if (act.dataset.act === "watch") watchIntel(id);
+      };
     }
 
     async function analyzeIntel(id) {
@@ -611,27 +1120,53 @@
     }
     async function loadAlerts() {
       const rows = await api("/v1/intel/monitor/alerts");
-      document.getElementById("intelAlerts").textContent = JSON.stringify(rows.slice(0, 20), null, 2);
+      const list = Array.isArray(rows) ? rows : [];
+      document.getElementById("alertMeta").textContent = `${Math.min(list.length, 30)} 条`;
+      const el = document.getElementById("intelAlerts");
+      if (!list.length) {
+        el.innerHTML = emptyBox("暂无告警", "订阅监控并跑一轮后会出现在这里");
+        return;
+      }
+      el.innerHTML = list.slice(0, 30).map((a) => {
+        const title = a.type || a.kind || a.status || "alert";
+        const when = (a.ts || a.created_at || a.time || "").toString().slice(0, 19);
+        const desc = a.url || a.message || a.summary || a.candidate_id || "";
+        return `<article class="event-item">
+          <div class="event-icon">!</div>
+          <div style="min-width:0;flex:1">
+            <div class="event-title">${esc(title)}</div>
+            <p class="event-desc mono">${esc(desc)}</p>
+          </div>
+          <time class="event-time">${esc(when)}</time>
+        </article>`;
+      }).join("");
     }
 
     async function loadNodes() {
       const list = await api("/v1/nodes");
-      const el = document.getElementById("nodes");
-      if (!list.length) { el.innerHTML = `<p class="empty">暂无注册节点</p>`; return; }
-      el.innerHTML = `<table><thead><tr><th>Node</th><th>Role</th><th>Status</th><th>Seen</th></tr></thead><tbody>` +
-        list.map((n) => `<tr>
-          <td><code>${n.node_id}</code></td>
-          <td>${n.role}</td>
-          <td>${n.status}</td>
-          <td class="muted">${(n.last_seen || "").slice(0, 19)}</td>
-        </tr>`).join("") + `</tbody></table>`;
+      const el = document.getElementById("nodesTable");
+      if (!list.length) {
+        el.innerHTML = emptyBox("暂无注册节点", "edge 注册后会出现在此");
+        return;
+      }
+      el.innerHTML = `<table class="data"><thead><tr>
+        <th>节点</th><th>角色</th><th>状态</th><th>最近心跳</th>
+      </tr></thead><tbody>` + list.map((n) => {
+        const online = String(n.status || "").toLowerCase() === "online";
+        return `<tr>
+          <td class="mono cell-title">${esc(n.node_id)}</td>
+          <td>${esc(n.role)}</td>
+          <td>${pill(n.status || "?", online ? "ok" : "warn")}</td>
+          <td class="muted mono">${esc((n.last_seen || "").toString().slice(0, 19))}</td>
+        </tr>`;
+      }).join("") + `</tbody></table>`;
     }
 
     async function loadConfig() {
       const c = await api("/v1/config/active");
       document.getElementById("configActive").textContent = JSON.stringify(c, null, 2);
+      document.getElementById("configMeta").textContent = c.version ? `version ${c.version}` : "active";
     }
-
     async function publishConfig() {
       const r = await api("/v1/config/publish", {
         method: "POST",
@@ -647,11 +1182,29 @@
       document.getElementById("plugins").textContent = JSON.stringify(c, null, 2);
     }
 
-    async function refreshAll() {
-      await Promise.all([
-        loadHealth(), loadKpi(), loadSessions(), loadApprovals(), loadAudit(),
-        loadIntel(), loadAlerts(), loadNodes(), loadConfig(), loadPlugins(),
-      ]);
+    async function loadAudit() {
+      const rows = await api("/v1/audit");
+      const list = Array.isArray(rows) ? rows : [];
+      document.getElementById("audit").textContent = JSON.stringify(list.slice(0, 40), null, 2);
+      document.getElementById("auditMeta").textContent = `${Math.min(list.length, 40)} 条`;
+      const el = document.getElementById("auditList");
+      if (!list.length) {
+        el.innerHTML = emptyBox("暂无审计", "管理操作会写到这里");
+        return;
+      }
+      el.innerHTML = list.slice(0, 40).map((a) => {
+        const title = a.action || a.type || a.event || "audit";
+        const when = (a.ts || a.created_at || a.time || "").toString().slice(0, 19);
+        const desc = a.actor || a.session_id || a.path_id || a.detail || "";
+        return `<article class="event-item">
+          <div class="event-icon">◆</div>
+          <div style="min-width:0;flex:1">
+            <div class="event-title">${esc(title)}</div>
+            <p class="event-desc mono">${esc(typeof desc === "string" ? desc : JSON.stringify(desc))}</p>
+          </div>
+          <time class="event-time">${esc(when)}</time>
+        </article>`;
+      }).join("");
     }
 
     (async () => {
@@ -660,9 +1213,12 @@
         location.href = "/console/login.html";
         return;
       }
-      refreshAll().catch((e) => {
-        document.getElementById("gates").innerHTML = `<span class="err">${e.message}</span>`;
-      });
+      try {
+        await loadHealth();
+        await loadOverview();
+      } catch (e) {
+        document.getElementById("gates").innerHTML = `<span class="err">${esc(e.message)}</span>`;
+      }
     })();
   </script>
 </body>

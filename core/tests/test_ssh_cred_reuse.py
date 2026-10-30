@@ -17,7 +17,7 @@ def _hash(user: str, pwd: str) -> str:
 
 def test_ssh_login_planted_cred_reuse() -> None:
     s = client.post("/v1/sessions", json={"ingress": "ssh"}).json()
-    ch = _hash("admin", "oriole-lab")
+    ch = _hash("admin", "StagingAdmin2024!")
     ev = client.post(
         "/v1/events",
         json={

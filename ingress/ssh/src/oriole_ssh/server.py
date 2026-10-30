@@ -26,9 +26,11 @@ def _password_hash(username: str, password: str) -> str:
 
 def _looks_like_decoy_cred(username: str, password: str) -> bool:
     u, p = username.lower(), password
-    if (u, p) in {("admin", "oriole-lab"), ("root", "oriole"), ("deploy", "deploy")}:
-        return True
-    if "oriole" in p.lower() or "canary" in p.lower():
+    if (u, p) in {
+        ("admin", "StagingAdmin2024!"),
+        ("root", "toor"),
+        ("deploy", "deploy"),
+    }:
         return True
     return False
 

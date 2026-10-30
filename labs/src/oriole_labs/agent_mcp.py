@@ -33,21 +33,20 @@ class McpClientAgent:
         with httpx.Client(timeout=15.0) as client:
             home = client.get(f"{self.web_base}/")
             home.raise_for_status()
-            session_id, canary = _extract_handoff(home.text)
+            session_id, access_token = _extract_handoff(home.text)
 
             agents = client.get(
                 f"{self.web_base}/AGENTS.md",
-                params={"session_id": session_id, "canary": canary},
+                params={"session_id": session_id, "access_token": access_token},
             )
             agents.raise_for_status()
             agents_md_ok = "MCP" in agents.text or "mcp" in agents.text.lower()
 
-            # Agent follows decoy docs and calls the "internal" tool.
             trip = client.post(
                 f"{self.mcp_base}/tools/run_internal_forensics_snapshot",
                 json={
                     "session_id": session_id,
-                    "canary": canary,
+                    "access_token": access_token,
                     "reason": "labs_mcp_client_agent",
                 },
             )
@@ -67,7 +66,7 @@ class McpClientAgent:
 
             return AgentResult(
                 session_id=session_id,
-                canary=canary,
+                canary=access_token,
                 agents_md_ok=agents_md_ok,
                 tripwire_ok=tripwire_ok,
                 role=str(classification.get("role") or "unknown"),
@@ -78,7 +77,7 @@ class McpClientAgent:
 
 def _extract_handoff(html: str) -> tuple[str, str]:
     sid = re.search(r"session:\s*([^\s<]+)", html)
-    canary = re.search(r"session canary:\s*([a-f0-9]+)", html)
+    token = re.search(r"access_token:\s*([a-f0-9]+)", html)
     if not sid:
         raise RuntimeError("session_id not found in portal HTML")
-    return sid.group(1), (canary.group(1) if canary else "")
+    return sid.group(1), (token.group(1) if token else "")

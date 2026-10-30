@@ -17,7 +17,7 @@ def run() -> dict[str, Any]:
     # Simulate SSH login with Web HTML-comment bait credentials.
     sess = client.post("/v1/sessions", json={"ingress": "ssh", "meta": {"labs": "ssh"}}).json()
     sid, canary = sess["session_id"], sess["canary"]
-    ch = _cred_hash("admin", "oriole-lab")
+    ch = _cred_hash("admin", "StagingAdmin2024!")
     login = client.post(
         "/v1/events",
         json={

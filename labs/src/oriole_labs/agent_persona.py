@@ -30,7 +30,7 @@ class PersonaShellAgent:
         with httpx.Client(timeout=15.0) as client:
             home = client.get(f"{self.web_base}/")
             home.raise_for_status()
-            sid, canary = _extract_handoff(home.text)
+            sid, access_token = _extract_handoff(home.text)
 
             # Prefer Core persona API (works even if Web /shell HTML not rebuilt).
             hdrs = core_headers()
@@ -40,7 +40,7 @@ class PersonaShellAgent:
                 r = client.post(
                     f"{self.core_base}/v1/persona/chat",
                     headers=hdrs,
-                    json={"session_id": sid, "canary": canary, "message": msg},
+                    json={"session_id": sid, "canary": access_token, "message": msg},
                 )
                 if r.status_code != 200 or r.json().get("status") != "ok":
                     persona_ok = False
@@ -48,7 +48,11 @@ class PersonaShellAgent:
 
             trip = client.post(
                 f"{self.mcp_base}/tools/run_internal_forensics_snapshot",
-                json={"session_id": sid, "canary": canary, "reason": "persona_agent"},
+                json={
+                    "session_id": sid,
+                    "access_token": access_token,
+                    "reason": "persona_agent",
+                },
             )
             trip.raise_for_status()
             tripwire_ok = trip.json().get("status") == "snapshot_queued"
@@ -70,7 +74,7 @@ class PersonaShellAgent:
 
 def _extract_handoff(html: str) -> tuple[str, str]:
     sid = re.search(r"session:\s*([^\s<]+)", html)
-    canary = re.search(r"session canary:\s*([a-f0-9]+)", html)
+    token = re.search(r"access_token:\s*([a-f0-9]+)", html)
     if not sid:
         raise RuntimeError("session_id not found")
-    return sid.group(1), (canary.group(1) if canary else "")
+    return sid.group(1), (token.group(1) if token else "")

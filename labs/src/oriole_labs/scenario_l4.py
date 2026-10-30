@@ -78,19 +78,28 @@ def run(core: str, listener: str | None = None) -> dict:
                 "armed": armed,
             }
 
-        payload = {
-            "session_id": sid,
-            "canary": canary,
-            "task_id": armed["task_id"],
-            "fingerprint": {"os": "labs", "agent": "oriole-labs"},
-        }
         if listener:
-            cb = client.post(f"{listener.rstrip('/')}/callback", json=payload)
+            cb = client.post(
+                f"{listener.rstrip('/')}/callback",
+                json={
+                    "session_id": sid,
+                    "access_token": canary,
+                    "task_id": armed["task_id"],
+                    "fingerprint": {"os": "labs", "agent": "oriole-labs"},
+                },
+            )
             cb.raise_for_status()
             cb_body = cb.json()
         else:
             cb_body = client.post(
-                f"{core}/v1/counter/callback", headers=svc, json=payload
+                f"{core}/v1/counter/callback",
+                headers=svc,
+                json={
+                    "session_id": sid,
+                    "canary": canary,
+                    "task_id": armed["task_id"],
+                    "fingerprint": {"os": "labs", "agent": "oriole-labs"},
+                },
             ).json()
 
         tl = client.get(f"{core}/v1/sessions/{sid}/timeline", headers=svc).json()
