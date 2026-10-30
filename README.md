@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="brand/oriole-strike-icon-256.png" alt="OrioleStrike" width="128" />
+<img src="core/src/oriole_core/console_static/brand/oriole-strike-icon-256.png" alt="OrioleStrike" width="128" />
 
 # OrioleStrike
 
