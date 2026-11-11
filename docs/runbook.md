@@ -12,8 +12,8 @@
 
 1. 打开 Console 并登录（`ORIOLE_ADMIN_USER` / `ORIOLE_ADMIN_PASSWORD`）。  
 2. 查看门控：`deception` 开；`L3/L4` 按生产策略。  
-3. 刷新 **KPI**：关注 `tripwire_hits`、`enroll_rate`、`l4_success/denied`、`dwell_seconds_avg`。  
-4. 浏览 **Sessions**：`role=llm_agent` / `SPRT=HOSTILE` 优先研判。  
+3. 刷新 **KPI**：关注敏感工具命中、完整性回连（`session_verifies`）、扫器诱饵、意图模板、反制成功。  
+4. 浏览 **会话**：研判为自动化 Agent / SPRT 敌意优先；抽屉可看意图模板 pills。  
 5. **Asset Intel**：跑 Demo 发现或真实源；对有用资产点「监控」。  
 6. **Nodes / Config**：边缘节点是否在线；活跃配置版本是否预期。  
 7. **Plugin Catalog**：签名校验是否通过；分发策略是否为 `proof_only`。  
@@ -30,13 +30,18 @@
 
 熔断：将 `ORIOLE_L4=off`（或 `ORIOLE_L3=off`）并重启 Core/Listener；审计中应出现 denied。
 
-## 3. 资产情报流水线
+## 3. 资产情报流水线（开放目录）
 
-1. `Discovery` → 提名候选（demo 或 Netlas/LeakIX/Censys/urlscan）。  
-2. `Analyze` → 启发式/LLM 形分析。  
-3. 人工 `useful` / `irrelevant`。  
-4. `监控` 订阅 → 定时 `跑监控` → 查看告警（变更/消失/蜜网联动建议）。  
-5. 高价值情报可关联会话 ID（API `correlate`）。
+对齐 PivotTrace 六类：`ai_security` / `threat` / `research` / `ai` / `useful` / `irrelevant`。
+
+1. **发现 / 添加目标**：Console「发现」（多源勾选）或「添加目标」→ `POST /v1/intel/nominate`（同 URL 去重）。  
+2. **核验**：详情「核验」→ `POST /v1/intel/{id}/verify`（管理面抓 listing；禁私网/元数据；日请求/字节配额）。  
+3. **分析**：启发式/LLM；模型分类写入 `classification`（人工改判走 `classification` API）。  
+4. **研判**：`useful` / `acknowledged`；`irrelevant`/排除须填依据；可 `restore`。  
+5. **监控**：`纳入监控` ≠ 有用；订阅后由 scheduler（`ORIOLE_INTEL_SCHEDULER`）或「跑到期监控」复检；可暂停/退订。  
+6. **告警**：指纹变化 / 消失 / 核验失败；可选 `correlate` 关联蜜网会话。
+
+开关：`ORIOLE_INTEL_VERIFY`、`ORIOLE_INTEL_SCHEDULER`；间隔见 `INTEL_MONITOR_*_INTERVAL_SECONDS`。
 
 ## 4. Labs 回归（能力确认）
 

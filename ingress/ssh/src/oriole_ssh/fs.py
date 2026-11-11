@@ -8,7 +8,7 @@ from typing import Any
 def fake_topology(access_token: str = "") -> dict[str, Any]:
     tag = (access_token or "stg")[:8]
     return {
-        "hostname": f"jump-stg-{tag}",
+        "hostname": "jump-stg-01",
         "hosts": [
             "127.0.0.1 localhost",
             "10.66.0.1 core.internal",
@@ -52,7 +52,7 @@ def run_command(cmd: str, canary: str = "", cwd: str = "/home/deploy") -> tuple[
     if base in {"id"}:
         return "uid=1000(deploy) gid=1000(deploy) groups=1000(deploy)\n", cwd
     if base in {"uname"}:
-        return "Linux jump-stg 5.15.0-91-generic #1 SMP x86_64 GNU/Linux\n", cwd
+        return "Linux jump-stg-01 5.15.0-91-generic #1 SMP x86_64 GNU/Linux\n", cwd
     if base in {"hostname"}:
         return topo["hostname"] + "\n", cwd
     if base in {"cd"}:

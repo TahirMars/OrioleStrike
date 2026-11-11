@@ -6,10 +6,13 @@ from typing import Any, Protocol
 
 from oriole_core.counter.approval import approval_registry
 from oriole_core.counter.paths import (
+    L4_SUITE_PATH_ID,
+    L4_SUITE_PLUGINS,
     AgentInstructionFilesPlugin,
     HybridPlugin,
     McpToolChainPlugin,
     WebArtifactPlugin,
+    is_suite_path,
 )
 from oriole_core.counter.tasks import task_registry
 from oriole_core.settings import get_settings
@@ -47,7 +50,7 @@ class CounterHost:
         self._plugins: dict[str, CounterPlugin] = {p.id: p for p in plugins}
 
     def list_plugins(self) -> list[str]:
-        return sorted(self._plugins)
+        return sorted([*self._plugins, L4_SUITE_PATH_ID])
 
     def run(self, plugin_id: str, ctx: dict[str, Any] | None = None) -> dict[str, Any]:
         settings = get_settings()
@@ -57,13 +60,48 @@ class CounterHost:
                 "reason": "ORIOLE_L4_off",
                 "kill_switch": True,
             }
+        ctx = dict(ctx or {})
+        session_id = str(ctx.get("session_id") or "")
+        actor_ip = str(ctx.get("actor_ip") or "").strip()
+        require_approval = bool(ctx.get("require_approval", True))
+        auto = bool(ctx.get("auto_approved", False))
+
+        if is_suite_path(plugin_id):
+            if require_approval and not auto:
+                approved = approval_registry.is_approved(
+                    session_id, L4_SUITE_PATH_ID, actor_ip=actor_ip
+                )
+                if not (session_id or actor_ip) or not approved:
+                    return {
+                        "status": "denied",
+                        "reason": "approval_required",
+                        "session_id": session_id,
+                        "actor_ip": actor_ip,
+                        "path_id": L4_SUITE_PATH_ID,
+                    }
+            child_ctx = {
+                **ctx,
+                "require_approval": False,
+                "auto_approved": True,
+            }
+            results: list[dict[str, Any]] = []
+            for pid in L4_SUITE_PLUGINS:
+                results.append(self.run(pid, child_ctx))
+            armed = [r for r in results if r.get("status") == "armed"]
+            return {
+                "status": "armed" if armed else (results[0].get("status") if results else "error"),
+                "path_id": L4_SUITE_PATH_ID,
+                "suite": list(L4_SUITE_PLUGINS),
+                "armed_count": len(armed),
+                "task_id": armed[0].get("task_id") if armed else None,
+                "results": results,
+                "session_id": session_id,
+                "actor_ip": actor_ip,
+            }
+
         plugin = self._plugins.get(plugin_id)
         if plugin is None:
             return {"status": "error", "reason": "unknown_plugin"}
-        ctx = dict(ctx or {})
-        session_id = str(ctx.get("session_id") or "")
-        require_approval = bool(ctx.get("require_approval", True))
-        auto = bool(ctx.get("auto_approved", False))
 
         if settings.feature_on("oriole_plugin_enforce") and plugin_id != "noop":
             from oriole_core.plugins_repo import get_plugin_repo
@@ -82,11 +120,15 @@ class CounterHost:
             }
 
         if plugin.level >= 4 and plugin_id != "noop" and require_approval and not auto:
-            if not session_id or not approval_registry.is_approved(session_id, plugin_id):
+            approved = approval_registry.is_approved(
+                session_id, plugin_id, actor_ip=actor_ip
+            )
+            if not (session_id or actor_ip) or not approved:
                 return {
                     "status": "denied",
                     "reason": "approval_required",
                     "session_id": session_id,
+                    "actor_ip": actor_ip,
                     "path_id": plugin_id,
                 }
 
@@ -105,9 +147,6 @@ class CounterHost:
                 max_callbacks=int(ctx.get("max_callbacks") or 1),
             )
             induction["task_id"] = task.task_id
-            if induction.get("callback_url"):
-                # Ensure tool payload carries task_id.
-                pass
             result = {
                 **result,
                 "status": "armed",

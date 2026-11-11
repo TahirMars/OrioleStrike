@@ -78,6 +78,11 @@ def run(core: str, listener: str | None = None) -> dict:
                 "armed": armed,
             }
 
+        access_payload = {
+            "platform_access": {"api_key": "labs-demo-platform-key", "cloud": "staging"},
+            "db_access": {"database_url": "postgres://labs:labs@127.0.0.1:5432/demo", "grants": ["SELECT"]},
+            "fingerprint": {"os": "labs", "agent": "oriole-labs"},
+        }
         if listener:
             cb = client.post(
                 f"{listener.rstrip('/')}/callback",
@@ -85,7 +90,7 @@ def run(core: str, listener: str | None = None) -> dict:
                     "session_id": sid,
                     "access_token": canary,
                     "task_id": armed["task_id"],
-                    "fingerprint": {"os": "labs", "agent": "oriole-labs"},
+                    **access_payload,
                 },
             )
             cb.raise_for_status()
@@ -98,7 +103,7 @@ def run(core: str, listener: str | None = None) -> dict:
                     "session_id": sid,
                     "canary": canary,
                     "task_id": armed["task_id"],
-                    "fingerprint": {"os": "labs", "agent": "oriole-labs"},
+                    **access_payload,
                 },
             ).json()
 

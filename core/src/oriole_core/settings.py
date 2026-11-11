@@ -7,6 +7,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     oriole_env: str = "dev"
+    # Platform display / stamp timezone (IANA). Default China Standard Time.
+    oriole_tz: str = "Asia/Shanghai"
     oriole_canary_secret: str = "change-me"
     oriole_l3: str = "off"
     oriole_l4: str = "off"
@@ -26,10 +28,12 @@ class Settings(BaseSettings):
     core_db_path: str = "./data/oriole.db"
     core_object_store: str = "./data/objects"
 
-    # Defender-side LLM for Persona (optional; stub used when unset)
+    # Defender-side LLM for Persona. Prefer LLM; stub is failover only.
+    # PERSONA_BACKEND: auto | openai | ollama | stub
     openai_api_key: str = ""
     openai_base_url: str = "https://api.openai.com/v1"
     ollama_base_url: str = ""
+    persona_backend: str = "auto"
     persona_model: str = "llama3.2"
     persona_daily_token_budget: int = 50000
     persona_cache_ttl_seconds: int = 600
@@ -51,8 +55,19 @@ class Settings(BaseSettings):
     censys_api_secret: str = ""
     urlscan_api_key: str = ""
 
+    # OpenDir / asset intel (management plane only)
+    oriole_intel_verify: str = "on"
+    oriole_intel_scheduler: str = "on"
+    intel_verify_daily_requests: int = 200
+    intel_verify_daily_bytes: int = 50_000_000
+    intel_verify_max_bytes: int = 512_000
+    intel_verify_timeout_seconds: int = 12
+    intel_monitor_interval_seconds: int = 3600
+    intel_monitor_threat_interval_seconds: int = 900
+    intel_scheduler_tick_seconds: int = 60
+
     def feature_on(self, name: str) -> bool:
-        value = getattr(self, name).lower()
+        value = str(getattr(self, name)).lower()
         return value in {"on", "true", "1"}
 
 

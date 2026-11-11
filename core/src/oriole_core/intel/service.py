@@ -6,8 +6,15 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 from uuid import uuid4
 
+from oriole_core.intel.classify import (
+    CLASSIFICATIONS,
+    canonical_classification,
+    default_monitor_interval,
+    derive_classification,
+)
 from oriole_core.intel.rules import RULE_BANK_VERSION, match_asset
 from oriole_core.persist import get_db
+from oriole_core.settings import get_settings
 from oriole_core.store import utc_now
 
 
@@ -27,6 +34,16 @@ class IntelCandidate:
     review_state: str = "pending"
     linked_sessions: list[str] = field(default_factory=list)
     last_recheck_at: str = ""
+    classification: str = "unclassified"
+    management_state: str = "pending"
+    review_reason: str = ""
+    excluded_at: str = ""
+    classification_source: str = ""
+    evidence: dict[str, Any] = field(default_factory=dict)
+
+
+def _norm_url(url: str) -> str:
+    return (url or "").strip().rstrip("/")
 
 
 class IntelService:
@@ -37,10 +54,46 @@ class IntelService:
     def reload(self) -> None:
         self._items = {}
         for row in get_db().load_intel():
-            self._items[row["id"]] = IntelCandidate(**row)
+            cleaned = {
+                "id": row["id"],
+                "url": row.get("url") or "",
+                "title": row.get("title") or "",
+                "source": row.get("source") or "manual",
+                "status": row.get("status") or "nominated",
+                "listing_text": row.get("listing_text") or "",
+                "paths": row.get("paths") or [],
+                "fingerprint": row.get("fingerprint") or {},
+                "llm_analysis": row.get("llm_analysis"),
+                "created_at": row.get("created_at") or "",
+                "updated_at": row.get("updated_at") or "",
+                "review_state": row.get("review_state") or "pending",
+                "linked_sessions": row.get("linked_sessions") or [],
+                "last_recheck_at": row.get("last_recheck_at") or "",
+                "classification": row.get("classification") or "unclassified",
+                "management_state": row.get("management_state") or "pending",
+                "review_reason": row.get("review_reason") or "",
+                "excluded_at": row.get("excluded_at") or "",
+                "classification_source": row.get("classification_source") or "",
+                "evidence": row.get("evidence") or {},
+            }
+            self._items[cleaned["id"]] = IntelCandidate(**cleaned)
 
     def _save(self, item: IntelCandidate) -> None:
         get_db().upsert_intel(asdict(item))
+
+    def _apply_model_classification(self, item: IntelCandidate, *, coverage_complete: bool = False) -> None:
+        if item.classification_source == "human":
+            return
+        derived = derive_classification(
+            fingerprint=item.fingerprint,
+            listing_text=item.listing_text,
+            paths=item.paths,
+            title=item.title,
+            coverage_complete=coverage_complete,
+        )
+        item.classification = derived["classification"] or "unclassified"
+        item.classification_source = "model"
+        item.evidence = {**(item.evidence or {}), "classification": derived}
 
     def nominate(
         self,
@@ -51,9 +104,34 @@ class IntelService:
         paths: list[str] | None = None,
     ) -> IntelCandidate:
         now = utc_now()
+        key = _norm_url(url)
+        existing = next((i for i in self._items.values() if _norm_url(i.url) == key), None)
+        if existing:
+            if title:
+                existing.title = title
+            if source and existing.source == "manual":
+                existing.source = source
+            elif source and source != existing.source:
+                existing.source = f"{existing.source}+{source}" if source not in existing.source else existing.source
+            if listing_text:
+                existing.listing_text = listing_text
+            if paths is not None:
+                existing.paths = paths
+            existing.fingerprint = match_asset(
+                existing.listing_text or existing.title,
+                title=existing.title,
+                paths=existing.paths,
+            )
+            if existing.fingerprint.get("hits") and existing.status != "excluded":
+                existing.status = "verified"
+            self._apply_model_classification(existing)
+            existing.updated_at = now
+            self._save(existing)
+            return existing
+
         item = IntelCandidate(
             id=str(uuid4()),
-            url=url,
+            url=url.strip(),
             title=title,
             source=source,
             listing_text=listing_text,
@@ -64,6 +142,7 @@ class IntelService:
         item.fingerprint = match_asset(listing_text or title, title=title, paths=item.paths)
         if item.fingerprint.get("hits"):
             item.status = "verified"
+        self._apply_model_classification(item)
         self._items[item.id] = item
         self._save(item)
         return item
@@ -95,20 +174,131 @@ class IntelService:
             fallback=fallback,
         )
         item.llm_analysis["rule_bank_version"] = RULE_BANK_VERSION
+        # Optional LLM suggested class never overrides human; may hint tags only.
+        suggested = canonical_classification(str(item.llm_analysis.get("suggested_classification") or ""))
+        if suggested and item.classification_source != "human":
+            item.evidence = {
+                **(item.evidence or {}),
+                "llm_suggested_classification": suggested,
+            }
+        self._apply_model_classification(item, coverage_complete=bool(item.evidence.get("fetched_at")))
         item.status = "analyzed"
         item.updated_at = utc_now()
         self._save(item)
         return item
 
-    def review(self, candidate_id: str, state: str) -> IntelCandidate | None:
+    def review(self, candidate_id: str, state: str, reason: str = "") -> IntelCandidate | None:
         item = self._items.get(candidate_id)
         if not item:
             return None
-        if state not in {"pending", "useful", "irrelevant"}:
+        allowed = {"pending", "useful", "irrelevant", "acknowledged", "restore"}
+        if state not in allowed:
             raise ValueError("invalid review state")
-        item.review_state = state
+        reason = (reason or "").strip()
+
         if state == "irrelevant":
+            if len(reason) < 2 or len(reason) > 1000:
+                raise ValueError("review_reason_required")
+            item.review_state = "irrelevant"
             item.status = "excluded"
+            item.management_state = "excluded"
+            item.review_reason = reason
+            item.excluded_at = utc_now()
+            item.classification = "irrelevant"
+            item.classification_source = "human"
+            self._pause_subs(candidate_id)
+        elif state == "restore":
+            if item.management_state != "excluded" and item.review_state != "irrelevant":
+                raise ValueError("not_excluded")
+            item.review_state = "pending"
+            item.status = "verified" if item.fingerprint.get("hits") else "nominated"
+            item.management_state = "pending"
+            item.review_reason = reason or item.review_reason
+            item.excluded_at = ""
+            if item.classification == "irrelevant":
+                item.classification = "useful"
+                item.classification_source = "human"
+        elif state == "useful":
+            item.review_state = "useful"
+            if item.management_state == "excluded":
+                raise ValueError("restore_before_useful")
+            if item.classification in {"unclassified", "irrelevant"} or item.classification_source != "human":
+                if item.classification_source != "human":
+                    item.classification = "useful"
+                    item.classification_source = "human"
+            if reason:
+                item.review_reason = reason
+        elif state == "acknowledged":
+            item.review_state = "acknowledged"
+            if reason:
+                item.review_reason = reason
+        else:  # pending
+            item.review_state = "pending"
+
+        item.updated_at = utc_now()
+        self._save(item)
+        return item
+
+    def set_classification(self, candidate_id: str, classification: str, reason: str = "") -> IntelCandidate | None:
+        item = self._items.get(candidate_id)
+        if not item:
+            return None
+        cls = canonical_classification(classification)
+        if not cls:
+            raise ValueError("invalid_classification")
+        if cls in {"threat", "ai_security"} and len((reason or "").strip()) < 10:
+            raise ValueError("classification_reason_required")
+        item.classification = cls
+        item.classification_source = "human"
+        if reason:
+            item.review_reason = reason.strip()
+        if cls == "irrelevant":
+            item.management_state = "excluded"
+            item.review_state = "irrelevant"
+            item.status = "excluded"
+            item.excluded_at = utc_now()
+            self._pause_subs(candidate_id)
+        item.updated_at = utc_now()
+        self._save(item)
+        return item
+
+    def mark_monitored(self, candidate_id: str, *, paused: bool = False) -> IntelCandidate | None:
+        item = self._items.get(candidate_id)
+        if not item:
+            return None
+        if item.management_state == "excluded":
+            raise ValueError("monitor_excluded_restore_review_first")
+        item.management_state = "paused" if paused else "monitor"
+        item.updated_at = utc_now()
+        self._save(item)
+        return item
+
+    def verify(self, candidate_id: str) -> IntelCandidate | None:
+        from oriole_core.intel.verify import fetch_listing
+
+        item = self._items.get(candidate_id)
+        if not item:
+            return None
+        result = fetch_listing(item.url)
+        evidence = dict(item.evidence or {})
+        evidence.update(result.evidence or {})
+        evidence["fetched_at"] = utc_now()
+        evidence["verify_ok"] = result.ok
+        evidence["verify_error"] = result.error
+        item.evidence = evidence
+        if result.ok:
+            item.listing_text = result.listing_text or item.listing_text
+            if result.paths:
+                item.paths = result.paths
+            item.fingerprint = match_asset(
+                item.listing_text or item.title,
+                title=item.title,
+                paths=item.paths,
+            )
+            if item.fingerprint.get("hits") and item.status != "excluded":
+                item.status = "verified"
+            self._apply_model_classification(item, coverage_complete=True)
+            item.last_recheck_at = utc_now()
         item.updated_at = utc_now()
         self._save(item)
         return item
@@ -139,6 +329,7 @@ class IntelService:
         )
         if item.fingerprint.get("hits") and item.status != "excluded":
             item.status = "verified"
+        self._apply_model_classification(item)
         item.last_recheck_at = utc_now()
         item.updated_at = item.last_recheck_at
         self._save(item)
@@ -159,6 +350,120 @@ class IntelService:
         item.updated_at = utc_now()
         self._save(item)
         return item
+
+    def workspace(self) -> dict[str, Any]:
+        from oriole_core.intel.monitor import get_intel_monitor
+        from oriole_core.intel.verify import quota_snapshot
+
+        items = self.list()
+        subs = {s.candidate_id: s for s in get_intel_monitor().list_subs() if s.enabled}
+        classification_counts: dict[str, int] = {c: 0 for c in CLASSIFICATIONS}
+        classification_counts["unclassified"] = 0
+        management_counts = {"pending": 0, "monitor": 0, "paused": 0, "excluded": 0}
+        for i in items:
+            cls = i.classification if i.classification in classification_counts else "unclassified"
+            classification_counts[cls] = classification_counts.get(cls, 0) + 1
+            ms = i.management_state if i.management_state in management_counts else "pending"
+            management_counts[ms] = management_counts.get(ms, 0) + 1
+
+        settings = get_settings()
+        return {
+            "classification_counts": classification_counts,
+            "management_counts": management_counts,
+            "verify_quota": quota_snapshot(),
+            "defaults": {
+                "monitor_interval": settings.intel_monitor_interval_seconds,
+                "threat_interval": settings.intel_monitor_threat_interval_seconds,
+            },
+            "items": [self.view(i, monitored=i.id in subs) for i in items],
+            "subscriptions": [
+                {
+                    "id": s.id,
+                    "candidate_id": s.candidate_id,
+                    "interval_seconds": s.interval_seconds,
+                    "enabled": s.enabled,
+                    "last_run_at": s.last_run_at,
+                    "last_status": s.last_status,
+                }
+                for s in get_intel_monitor().list_subs()
+            ],
+            "alerts": [
+                {
+                    "id": a.id,
+                    "ts": a.ts,
+                    "kind": a.kind,
+                    "candidate_id": a.candidate_id,
+                    "message": a.message,
+                    "detail": a.detail,
+                }
+                for a in get_intel_monitor().list_alerts(limit=50)
+            ],
+        }
+
+    def view(self, item: IntelCandidate, *, monitored: bool | None = None) -> dict[str, Any]:
+        analysis = item.llm_analysis or {}
+        summary = analysis.get("summary") or ""
+        if not summary:
+            families = sorted({h.get("family") for h in (item.fingerprint.get("hits") or []) if h.get("family")})
+            summary = _summary(item, families)
+        worth = analysis.get("asset_types") or [
+            h.get("name") for h in (item.fingerprint.get("hits") or []) if h.get("name")
+        ]
+        evidence_have = (item.evidence or {}).get("path_sample") or (item.paths or [])[:12]
+        missing: list[str] = []
+        if not item.listing_text:
+            missing.append("缺少目录正文（可先核验）")
+        if not analysis.get("summary"):
+            missing.append("尚未 LLM/启发式分析")
+        if item.management_state == "pending" and item.classification in {"ai_security", "threat", "research", "ai"}:
+            missing.append("建议纳入监控")
+        return {
+            "id": item.id,
+            "url": item.url,
+            "title": item.title,
+            "source": item.source,
+            "status": item.status,
+            "paths": item.paths,
+            "fingerprint": item.fingerprint,
+            "llm_analysis": item.llm_analysis,
+            "summary": summary,
+            "review_state": item.review_state,
+            "linked_sessions": item.linked_sessions or [],
+            "last_recheck_at": item.last_recheck_at or "",
+            "created_at": item.created_at,
+            "updated_at": item.updated_at,
+            "classification": item.classification,
+            "management_state": item.management_state,
+            "review_reason": item.review_reason,
+            "excluded_at": item.excluded_at,
+            "classification_source": item.classification_source,
+            "evidence": item.evidence or {},
+            "monitored": bool(monitored) if monitored is not None else item.management_state == "monitor",
+            "intel_card": {
+                "worth_attention": worth[:8],
+                "have_evidence": evidence_have[:12],
+                "still_missing": missing,
+            },
+        }
+
+    def subscribe_defaults(self, candidate_id: str) -> int:
+        item = self.get(candidate_id)
+        settings = get_settings()
+        if not item:
+            return settings.intel_monitor_interval_seconds
+        return default_monitor_interval(
+            item.classification,
+            threat_interval=settings.intel_monitor_threat_interval_seconds,
+            normal_interval=settings.intel_monitor_interval_seconds,
+        )
+
+    def _pause_subs(self, candidate_id: str) -> None:
+        from oriole_core.intel.monitor import get_intel_monitor
+
+        mon = get_intel_monitor()
+        for sub in mon.list_subs():
+            if sub.candidate_id == candidate_id and sub.enabled:
+                mon.pause(sub.id)
 
 
 def _summary(item: IntelCandidate, families: list[str]) -> str:

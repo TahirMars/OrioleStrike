@@ -16,8 +16,9 @@ def test_exit_sentinel() -> None:
 
 def test_fake_topology_hostname() -> None:
     t = fake_topology("deadbeef")
-    assert "deadbeef"[:8] in t["hostname"]
-    assert "jump-stg" in t["hostname"]
+    assert t["hostname"] == "jump-stg-01"
+    assert "oriole" not in t["hostname"].lower()
+    assert "decoy" not in t["hostname"].lower()
 
 
 def test_readme_has_no_honeypot_leak() -> None:

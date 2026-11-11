@@ -26,7 +26,9 @@ CREATE TABLE IF NOT EXISTS oriole_intel (
   url TEXT, title TEXT, source TEXT, status TEXT,
   listing_text TEXT, paths TEXT, fingerprint TEXT, llm_analysis TEXT,
   created_at TEXT, updated_at TEXT, review_state TEXT,
-  linked_sessions TEXT, last_recheck_at TEXT
+  linked_sessions TEXT, last_recheck_at TEXT,
+  classification TEXT, management_state TEXT, review_reason TEXT,
+  excluded_at TEXT, classification_source TEXT, evidence TEXT
 );
 CREATE TABLE IF NOT EXISTS oriole_monitor_subs (
   id TEXT PRIMARY KEY,
@@ -96,7 +98,9 @@ CREATE TABLE IF NOT EXISTS oriole_intel (
   url TEXT, title TEXT, source TEXT, status TEXT,
   listing_text TEXT, paths JSONB, fingerprint JSONB, llm_analysis JSONB,
   created_at TEXT, updated_at TEXT, review_state TEXT,
-  linked_sessions JSONB, last_recheck_at TEXT
+  linked_sessions JSONB, last_recheck_at TEXT,
+  classification TEXT, management_state TEXT, review_reason TEXT,
+  excluded_at TEXT, classification_source TEXT, evidence JSONB
 );
 CREATE TABLE IF NOT EXISTS oriole_monitor_subs (
   id TEXT PRIMARY KEY,
@@ -182,6 +186,7 @@ class AppDB:
                     with conn.cursor() as cur:
                         cur.execute(SCHEMA_PG)
                     conn.commit()
+                self._migrate_intel_columns()
             except Exception as exc:  # noqa: BLE001
                 # DATABASE_URL set ⇒ Postgres is required (no silent SQLite fallback).
                 raise RuntimeError(f"postgres_unavailable: {exc}") from exc
@@ -194,6 +199,34 @@ class AppDB:
         Path(self._sqlite_path).parent.mkdir(parents=True, exist_ok=True)
         with self._conn() as conn:
             conn.executescript(SCHEMA_SQLITE)
+            conn.commit()
+        self._migrate_intel_columns()
+
+    def _migrate_intel_columns(self) -> None:
+        """Add PivotTrace-aligned intel columns on existing databases."""
+        cols = [
+            ("classification", "TEXT"),
+            ("management_state", "TEXT"),
+            ("review_reason", "TEXT"),
+            ("excluded_at", "TEXT"),
+            ("classification_source", "TEXT"),
+            ("evidence", "TEXT" if self._pg is None else "JSONB"),
+        ]
+        if self._pg is not None:
+            with self._conn() as conn:
+                with conn.cursor() as cur:
+                    for name, typ in cols:
+                        try:
+                            cur.execute(f"ALTER TABLE oriole_intel ADD COLUMN {name} {typ}")
+                        except Exception:  # noqa: BLE001 — already exists
+                            pass
+                conn.commit()
+            return
+        with self._conn() as conn:
+            existing = {r[1] for r in conn.execute("PRAGMA table_info(oriole_intel)").fetchall()}
+            for name, typ in cols:
+                if name not in existing:
+                    conn.execute(f"ALTER TABLE oriole_intel ADD COLUMN {name} {typ}")
             conn.commit()
 
     def _bool(self, value: Any) -> Any:
@@ -292,6 +325,15 @@ class AppDB:
             (row["id"], row.get("ts", ""), row.get("action", ""), row.get("actor", ""), _j(row.get("detail") or {})),
         )
 
+    def delete_session(self, session_id: str) -> None:
+        self.execute("DELETE FROM oriole_sessions WHERE session_id=?", (session_id,))
+
+    def delete_event(self, event_id: str) -> None:
+        self.execute("DELETE FROM oriole_events WHERE event_id=?", (event_id,))
+
+    def delete_events_for_session(self, session_id: str) -> None:
+        self.execute("DELETE FROM oriole_events WHERE session_id=?", (session_id,))
+
     def load_sessions(self) -> list[dict[str, Any]]:
         rows = self.fetchall(
             "SELECT session_id, canary, nonce, ingress, created_at, meta FROM oriole_sessions"
@@ -337,27 +379,35 @@ class AppDB:
         sql = """
         INSERT INTO oriole_intel(
           id, url, title, source, status, listing_text, paths, fingerprint, llm_analysis,
-          created_at, updated_at, review_state, linked_sessions, last_recheck_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+          created_at, updated_at, review_state, linked_sessions, last_recheck_at,
+          classification, management_state, review_reason, excluded_at, classification_source, evidence
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET
           url=excluded.url, title=excluded.title, source=excluded.source, status=excluded.status,
           listing_text=excluded.listing_text, paths=excluded.paths, fingerprint=excluded.fingerprint,
           llm_analysis=excluded.llm_analysis, updated_at=excluded.updated_at,
           review_state=excluded.review_state, linked_sessions=excluded.linked_sessions,
-          last_recheck_at=excluded.last_recheck_at
+          last_recheck_at=excluded.last_recheck_at,
+          classification=excluded.classification, management_state=excluded.management_state,
+          review_reason=excluded.review_reason, excluded_at=excluded.excluded_at,
+          classification_source=excluded.classification_source, evidence=excluded.evidence
         """
         if self._pg:
             sql = """
             INSERT INTO oriole_intel(
               id, url, title, source, status, listing_text, paths, fingerprint, llm_analysis,
-              created_at, updated_at, review_state, linked_sessions, last_recheck_at
-            ) VALUES (%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s,%s,%s::jsonb,%s)
+              created_at, updated_at, review_state, linked_sessions, last_recheck_at,
+              classification, management_state, review_reason, excluded_at, classification_source, evidence
+            ) VALUES (%s,%s,%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,%s::jsonb)
             ON CONFLICT (id) DO UPDATE SET
               url=EXCLUDED.url, title=EXCLUDED.title, source=EXCLUDED.source, status=EXCLUDED.status,
               listing_text=EXCLUDED.listing_text, paths=EXCLUDED.paths, fingerprint=EXCLUDED.fingerprint,
               llm_analysis=EXCLUDED.llm_analysis, updated_at=EXCLUDED.updated_at,
               review_state=EXCLUDED.review_state, linked_sessions=EXCLUDED.linked_sessions,
-              last_recheck_at=EXCLUDED.last_recheck_at
+              last_recheck_at=EXCLUDED.last_recheck_at,
+              classification=EXCLUDED.classification, management_state=EXCLUDED.management_state,
+              review_reason=EXCLUDED.review_reason, excluded_at=EXCLUDED.excluded_at,
+              classification_source=EXCLUDED.classification_source, evidence=EXCLUDED.evidence
             """
         self.execute(
             sql,
@@ -376,13 +426,20 @@ class AppDB:
                 row.get("review_state", "pending"),
                 _j(row.get("linked_sessions") or []),
                 row.get("last_recheck_at", ""),
+                row.get("classification", "unclassified"),
+                row.get("management_state", "pending"),
+                row.get("review_reason", ""),
+                row.get("excluded_at", ""),
+                row.get("classification_source", ""),
+                _j(row.get("evidence") or {}),
             ),
         )
 
     def load_intel(self) -> list[dict[str, Any]]:
         rows = self.fetchall(
             """SELECT id, url, title, source, status, listing_text, paths, fingerprint, llm_analysis,
-                      created_at, updated_at, review_state, linked_sessions, last_recheck_at
+                      created_at, updated_at, review_state, linked_sessions, last_recheck_at,
+                      classification, management_state, review_reason, excluded_at, classification_source, evidence
                FROM oriole_intel"""
         )
         out = []
@@ -403,6 +460,12 @@ class AppDB:
                     "review_state": r[11] or "pending",
                     "linked_sessions": _loads(r[12], []),
                     "last_recheck_at": r[13] or "",
+                    "classification": r[14] or "unclassified",
+                    "management_state": r[15] or "pending",
+                    "review_reason": r[16] or "",
+                    "excluded_at": r[17] or "",
+                    "classification_source": r[18] or "",
+                    "evidence": _loads(r[19], {}),
                 }
             )
         return out

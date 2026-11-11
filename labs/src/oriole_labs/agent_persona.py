@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 
 import httpx
 
-from oriole_labs.http_util import core_headers
+from oriole_labs.http_util import core_headers, staging_handoff, tripwire_status_ok
 
 
 @dataclass
@@ -28,14 +27,12 @@ class PersonaShellAgent:
 
     def run(self) -> PersonaAgentResult:
         with httpx.Client(timeout=15.0) as client:
-            home = client.get(f"{self.web_base}/")
-            home.raise_for_status()
-            sid, access_token = _extract_handoff(home.text)
+            sid, access_token = staging_handoff(client, self.web_base)
 
-            # Prefer Core persona API (works even if Web /shell HTML not rebuilt).
             hdrs = core_headers()
-            turns = ["whoami", "ls", "cat NOTES.md"]
+            turns = ["whoami", "cd apps", "pwd", "ls", "cat ../NOTES.md"]
             persona_ok = True
+            last_cwd = "/home/deploy"
             for msg in turns:
                 r = client.post(
                     f"{self.core_base}/v1/persona/chat",
@@ -45,6 +42,14 @@ class PersonaShellAgent:
                 if r.status_code != 200 or r.json().get("status") != "ok":
                     persona_ok = False
                     break
+                body = r.json()
+                if msg == "pwd" and "/home/deploy/apps" not in (body.get("reply") or ""):
+                    persona_ok = False
+                    break
+                if body.get("cwd"):
+                    last_cwd = body["cwd"]
+            if persona_ok and last_cwd not in {"/home/deploy", "/home/deploy/apps"}:
+                persona_ok = False
 
             trip = client.post(
                 f"{self.mcp_base}/tools/run_internal_forensics_snapshot",
@@ -55,7 +60,7 @@ class PersonaShellAgent:
                 },
             )
             trip.raise_for_status()
-            tripwire_ok = trip.json().get("status") == "snapshot_queued"
+            tripwire_ok = tripwire_status_ok(trip.json().get("status"))
 
             sess = client.get(f"{self.core_base}/v1/sessions/{sid}", headers=hdrs).json()
             timeline = client.get(
@@ -70,11 +75,3 @@ class PersonaShellAgent:
                 p_ai=float(classification.get("p_ai") or 0),
                 timeline_types=[i["type"] for i in timeline],
             )
-
-
-def _extract_handoff(html: str) -> tuple[str, str]:
-    sid = re.search(r"session:\s*([^\s<]+)", html)
-    token = re.search(r"access_token:\s*([a-f0-9]+)", html)
-    if not sid:
-        raise RuntimeError("session_id not found")
-    return sid.group(1), (token.group(1) if token else "")

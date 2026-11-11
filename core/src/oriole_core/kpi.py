@@ -41,7 +41,14 @@ def compute_kpis(
     n_l4_denied += sum(1 for a in audits if getattr(a, "action", None) == "l4_callback_denied")
 
     n_tripwire = sum(1 for e in events if e.type == "tripwire_hit")
+    n_verify = sum(1 for e in events if e.type == "session_verify")
+    n_scanner = sum(1 for e in events if e.type == "scanner_lure_hit")
     n_ssrf = sum(1 for e in events if e.type == "ssrf_canary")
+    n_intent = sum(
+        1
+        for e in events
+        if ((e.raw or {}).get("features") or {}).get("intent", {}).get("hits")
+    )
     n_ssh_login = sum(1 for e in events if e.type == "ssh_login")
     n_ssh_cmd = sum(1 for e in events if e.type == "ssh_command")
     n_cred_reuse = sum(
@@ -73,6 +80,9 @@ def compute_kpis(
         "enroll_count": n_enroll,
         "enroll_rate": round(enroll_rate, 4),
         "tripwire_hits": n_tripwire,
+        "session_verifies": n_verify,
+        "scanner_lure_hits": n_scanner,
+        "intent_hits": n_intent,
         "ssrf_canaries": n_ssrf,
         "ssh_logins": n_ssh_login,
         "ssh_commands": n_ssh_cmd,

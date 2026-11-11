@@ -161,3 +161,16 @@ def merge_fingerprint(existing: dict[str, Any] | None, incoming: dict[str, Any])
         "hits": hits,
         "primary": hits[0] if hits else None,
     }
+
+
+def primary_platform(fingerprint: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Prefer a pentest-platform hit (ARTEX / CyberStrikeAI) over generic agent UA."""
+    fp = fingerprint or {}
+    hits = list(fp.get("hits") or [])
+    for hit in hits:
+        if isinstance(hit, dict) and hit.get("family") == "pentest_platform":
+            return hit
+    primary = fp.get("primary")
+    if isinstance(primary, dict) and primary.get("family") == "pentest_platform":
+        return primary
+    return None

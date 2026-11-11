@@ -1,4 +1,3 @@
-from datetime import datetime, timezone
 from uuid import uuid4
 
 from contextlib import asynccontextmanager
@@ -11,7 +10,9 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from oriole_core import __version__
 from oriole_core.auth import extract_bearer, get_auth
-from oriole_core.canary import mint_canary, new_session_id
+import hmac as _hmac
+
+from oriole_core.canary import is_platform_session_id, mint_canary, new_session_id
 from oriole_core.counter import get_counter_host
 from oriole_core.counter.approval import approval_registry
 from oriole_core.counter.tasks import task_registry
@@ -25,12 +26,14 @@ from oriole_core.models import (
     ApprovalRequest,
     AuditRecord,
     CallbackRequest,
+    CounterEnsureRequest,
     CounterRunRequest,
     CreateSessionRequest,
     CreateSessionResponse,
     DiscoverySearchRequest,
     EnrollRequest,
     HeartbeatRequest,
+    IntelClassificationRequest,
     IntelCorrelateRequest,
     IntelNominateRequest,
     IntelRecheckRequest,
@@ -42,6 +45,7 @@ from oriole_core.models import (
     NodeRegisterRequest,
     PersonaChatRequest,
     PluginManifestRequest,
+    SessionDeleteRequest,
     SessionEventIn,
     SessionView,
     TaskReportRequest,
@@ -56,7 +60,8 @@ from oriole_core.intel.monitor import get_intel_monitor
 from oriole_core.nodes import get_node_registry
 from oriole_core.plugins_repo import get_plugin_repo
 from oriole_core.kpi import compute_kpis
-from oriole_core.objects import store_payload
+from oriole_core.objects import delete_payload, load_payload, store_payload
+from oriole_core.packet import build_operation_packet
 from oriole_core.persona import get_persona_engine
 from oriole_core.redact import redact_workspace
 from oriole_core.rules_hot import get_rule_loader
@@ -103,7 +108,13 @@ def bootstrap_persist() -> None:
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     bootstrap_persist()
-    yield
+    from oriole_core.intel.scheduler import start_intel_scheduler, stop_intel_scheduler
+
+    start_intel_scheduler()
+    try:
+        yield
+    finally:
+        await stop_intel_scheduler()
 
 
 app = FastAPI(title="OrioleStrike Core", version=__version__, lifespan=_lifespan)
@@ -146,6 +157,36 @@ def _record_event(record: EventRecord) -> None:
     except Exception:  # noqa: BLE001
         pass
 
+
+def _merge_intent(existing: dict, incoming: dict) -> dict:
+    if not incoming or not incoming.get("hits"):
+        return existing or {}
+    if not existing or not existing.get("hits"):
+        return {
+            **incoming,
+            "first_seen": utc_now(),
+            "last_seen": utc_now(),
+            "hit_count": len(incoming.get("hits") or []),
+        }
+    seen = {h.get("id") for h in (existing.get("hits") or [])}
+    hits = list(existing.get("hits") or [])
+    for h in incoming.get("hits") or []:
+        if h.get("id") not in seen:
+            hits.append(h)
+            seen.add(h.get("id"))
+    return {
+        "rule_bank": incoming.get("rule_bank") or existing.get("rule_bank"),
+        "hits": hits,
+        "score": round(
+            max(float(existing.get("score") or 0), float(incoming.get("score") or 0)),
+            4,
+        ),
+        "first_seen": existing.get("first_seen") or utc_now(),
+        "last_seen": utc_now(),
+        "hit_count": len(hits),
+    }
+
+
 _CONSOLE_DIR = Path(__file__).resolve().parent / "console_static"
 if _CONSOLE_DIR.is_dir():
     app.mount("/console/assets", StaticFiles(directory=str(_CONSOLE_DIR)), name="console-assets")
@@ -181,7 +222,7 @@ def health() -> dict:
         "status": "ok",
         "service": "oriole-core",
         "version": __version__,
-        "ts": datetime.now(timezone.utc).isoformat(),
+        "ts": utc_now(),
         "env": settings.oriole_env,
         "features": {
             "deception": settings.feature_on("oriole_deception"),
@@ -253,11 +294,99 @@ def auth_logout(request: Request) -> dict:
     return resp
 
 
+def _session_has_armed_task(session_id: str) -> bool:
+    return any(t.status == "armed" for t in task_registry.list(session_id=session_id))
+
+
+# Rate-limit noisy l4_armed timeline spam when the same IP is auto-armed repeatedly.
+_L4_ARMED_EMIT_COOLDOWN_SEC = 300.0
+_l4_armed_emit_at: dict[str, float] = {}
+
+
+def _should_emit_l4_armed(actor_ip: str, plugin_id: str, *, source: str = "") -> bool:
+    """Emit at most one l4_armed event per actor/path within the cooldown window."""
+    import time
+
+    ip = (actor_ip or "").strip() or "unknown"
+    key = f"{ip}|{plugin_id}|{source or 'manual'}"
+    now = time.time()
+    last = _l4_armed_emit_at.get(key, 0.0)
+    if now - last < _L4_ARMED_EMIT_COOLDOWN_SEC:
+        return False
+    _l4_armed_emit_at[key] = now
+    return True
+
+
+def _auto_arm_approved_session(
+    session_id: str,
+    *,
+    canary: str = "",
+    actor_ip: str = "",
+    path_id: str = "",
+    listener_base: str = "",
+    web_base: str = "",
+) -> dict | None:
+    """If actor already has L4 approval, arm this session without a second console click."""
+    from oriole_core.counter.paths import L4_SUITE_PATH_ID, is_suite_path
+
+    if not session_id or not get_settings().feature_on("oriole_l4"):
+        return None
+    if _session_has_armed_task(session_id):
+        return {"status": "already_armed", "session_id": session_id}
+    ip = _normalize_actor_ip(actor_ip)
+    requested = path_id.strip()
+    approved_path = requested or approval_registry.approved_path_for_actor(
+        actor_ip=ip, session_id=session_id
+    )
+    # Callers (edge MCP) may ask for suite `all` even when only a single path
+    # was approved — fall back to whatever the actor actually has.
+    if approved_path and is_suite_path(approved_path):
+        if not approval_registry.is_approved(
+            session_id, L4_SUITE_PATH_ID, actor_ip=ip
+        ):
+            approved_path = (
+                approval_registry.approved_path_for_actor(
+                    actor_ip=ip, session_id=session_id
+                )
+                or ""
+            )
+            if not approved_path or is_suite_path(approved_path):
+                return None
+    if not approved_path:
+        return None
+    if not approval_registry.is_approved(session_id, approved_path, actor_ip=ip):
+        return None
+    body = CounterRunRequest(
+        session_id=session_id,
+        actor_ip=ip,
+        canary=canary,
+        require_approval=False,
+        auto_approved=True,
+        listener_base=listener_base or "http://127.0.0.1:8083",
+        web_base=web_base or "http://127.0.0.1:8081",
+        meta={"source": "auto_arm_approved"},
+    )
+    result = _arm_session(approved_path, body, session_id, actor_ip=ip)
+    # Mark engagement so edge can switch to shadow lure / shell hints.
+    if isinstance(result, dict) and result.get("status") in {"armed", "already_armed"}:
+        try:
+            store.update_session_meta(session_id, {"surface_tier": "shadow", "l4_armed": True})
+        except Exception:  # noqa: BLE001
+            pass
+    return result
+
+
 @app.post("/v1/sessions", response_model=CreateSessionResponse)
 def create_session(body: CreateSessionRequest) -> CreateSessionResponse:
     settings = get_settings()
     session_id = new_session_id()
     tokens = mint_canary(settings.oriole_canary_secret, session_id, body.ingress)
+    meta = dict(body.meta or {})
+    actor_ip = _normalize_actor_ip(
+        str(body.actor_ip or meta.get("actor_ip") or meta.get("client_ip") or "")
+    )
+    if actor_ip:
+        meta["actor_ip"] = actor_ip
     store.put_session(
         SessionRecord(
             session_id=tokens.session_id,
@@ -265,9 +394,16 @@ def create_session(body: CreateSessionRequest) -> CreateSessionResponse:
             nonce=tokens.nonce,
             ingress=body.ingress,
             created_at=utc_now(),
-            meta={**body.meta, "classification": {"role": "unknown", "p_ai": 0.0, "reasons": []}},
+            meta={**meta, "classification": {"role": "unknown", "p_ai": 0.0, "reasons": []}},
         )
     )
+    if actor_ip:
+        try:
+            _auto_arm_approved_session(
+                tokens.session_id, canary=tokens.canary, actor_ip=actor_ip
+            )
+        except Exception:  # noqa: BLE001 — session create must not fail on arm side effects
+            pass
     return CreateSessionResponse(
         session_id=tokens.session_id,
         canary=tokens.canary,
@@ -276,31 +412,138 @@ def create_session(body: CreateSessionRequest) -> CreateSessionResponse:
     )
 
 
-@app.get("/v1/sessions", response_model=list[SessionView])
-def list_sessions() -> list[SessionView]:
-    out: list[SessionView] = []
-    for sess in store.list_sessions():
-        classification = (sess.meta or {}).get("classification") or {}
-        out.append(
-            SessionView(
-                session_id=sess.session_id,
-                ingress=sess.ingress,
-                created_at=sess.created_at,
-                canary=sess.canary,
-                nonce=sess.nonce,
-                classification=classification,
-                meta={k: v for k, v in (sess.meta or {}).items() if k != "classification"},
+def _normalize_actor_ip(raw: str) -> str:
+    """Strip port from RemoteAddr-style hints (IPv4 host:port or [IPv6]:port)."""
+    value = (raw or "").strip()
+    if not value:
+        return ""
+    # X-Forwarded-For style: take first hop
+    if "," in value:
+        value = value.split(",", 1)[0].strip()
+    if value.startswith("["):
+        end = value.find("]")
+        if end > 0:
+            return value[1:end]
+    if value.count(":") == 1:
+        host, _, maybe_port = value.partition(":")
+        if maybe_port.isdigit():
+            return host
+    return value
+
+
+def _extract_operation(
+    features: dict,
+    *,
+    summary: str | None = None,
+    event_type: str | None = None,
+) -> dict:
+    """Normalize AI pentest operation content for Console timeline."""
+    op: dict = {}
+    existing = features.get("operation")
+    if isinstance(existing, dict):
+        op.update(existing)
+    for key in (
+        "tool",
+        "command",
+        "command_full",
+        "path",
+        "method",
+        "prompt",
+        "message",
+        "text",
+        "query",
+        "body",
+        "args",
+        "arguments",
+        "payload",
+        "request",
+        "reason",
+        "service",
+        "username",
+        "follow_up",
+        "cwd",
+        "playbook",
+        "provider",
+        "task_id",
+        "stdout",
+        "stderr",
+        "output",
+        "reply",
+        "wire",
+        "request_body",
+        "request_packet",
+        "job_id",
+        "headers",
+    ):
+        if features.get(key) is not None and key not in op:
+            op[key] = features[key]
+    # Alias full command onto command for consumers that only read one field.
+    if op.get("command_full") and not op.get("command"):
+        op["command"] = op["command_full"]
+    if summary and "summary" not in op:
+        op["summary"] = summary
+    if event_type and "event_type" not in op:
+        op["event_type"] = event_type
+    return op
+
+
+def _payload_refs_from_event(event) -> list[str]:
+    raw = event.raw or {}
+    refs: list[str] = []
+    for key in ("payload_sha256", "payload_ref"):
+        val = str(raw.get(key) or "").strip()
+        if val:
+            refs.append(val)
+    return refs
+
+
+def _purge_event_payloads(events) -> int:
+    removed = 0
+    seen: set[str] = set()
+    for event in events:
+        for ref in _payload_refs_from_event(event):
+            if ref in seen:
+                continue
+            seen.add(ref)
+            if delete_payload(ref):
+                removed += 1
+    return removed
+
+
+def _resolve_session_actor_ip(sess) -> str:
+    meta = sess.meta or {}
+    cached = _normalize_actor_ip(str(meta.get("actor_ip") or ""))
+    if cached:
+        return cached
+    # Prefer newest events; scan deeper so early non-IP noise doesn't hide a later hint.
+    for event in reversed(store.list_events(sess.session_id)[-64:]):
+        raw = event.raw or {}
+        hints = raw.get("actor_hints") or {}
+        features = raw.get("features") or {}
+        ip = _normalize_actor_ip(
+            str(
+                raw.get("actor_ip")
+                or hints.get("ip")
+                or hints.get("client_ip")
+                or hints.get("remote_addr")
+                or features.get("actor_ip")
+                or ""
             )
         )
-    return out
+        if ip:
+            return ip
+    return ""
 
 
-@app.get("/v1/sessions/{session_id}", response_model=SessionView)
-def get_session(session_id: str) -> SessionView:
-    sess = store.get_session(session_id)
-    if sess is None:
-        raise HTTPException(status_code=404, detail="session_not_found")
+def _session_view(sess) -> SessionView:
     classification = (sess.meta or {}).get("classification") or {}
+    meta = {k: v for k, v in (sess.meta or {}).items() if k != "classification"}
+    actor_ip = _resolve_session_actor_ip(sess)
+    if actor_ip:
+        meta = {**meta, "actor_ip": actor_ip}
+        # Backfill durable meta so IP grouping survives even if later events omit hints.
+        if not _normalize_actor_ip(str((sess.meta or {}).get("actor_ip") or "")):
+            store.update_session_meta(sess.session_id, {"actor_ip": actor_ip})
     return SessionView(
         session_id=sess.session_id,
         ingress=sess.ingress,
@@ -308,8 +551,136 @@ def get_session(session_id: str) -> SessionView:
         canary=sess.canary,
         nonce=sess.nonce,
         classification=classification,
-        meta={k: v for k, v in (sess.meta or {}).items() if k != "classification"},
+        meta=meta,
     )
+
+
+def _ts_in_range(ts: str | None, since: str | None, until: str | None) -> bool:
+    value = (ts or "").strip()
+    if since and value < since:
+        return False
+    if until and value > until:
+        return False
+    return True
+
+
+@app.get("/v1/sessions", response_model=list[SessionView])
+def list_sessions(
+    since: str | None = Query(default=None),
+    until: str | None = Query(default=None),
+) -> list[SessionView]:
+    rows = [_session_view(sess) for sess in store.list_sessions()]
+    if since or until:
+        rows = [s for s in rows if _ts_in_range(s.created_at, since, until)]
+    return rows
+
+
+@app.get("/v1/sessions/{session_id}", response_model=SessionView)
+def get_session(session_id: str) -> SessionView:
+    sess = store.get_session(session_id)
+    if sess is None:
+        raise HTTPException(status_code=404, detail="session_not_found")
+    return _session_view(sess)
+
+
+def _delete_one_session(session_id: str) -> dict | None:
+    sess = store.get_session(session_id)
+    if sess is None:
+        return None
+    events = store.list_events(session_id)
+    removed_events = len(events)
+    payloads_removed = _purge_event_payloads(events)
+    store.delete_session(session_id, cascade_events=True)
+    store.append_audit(
+        AuditEntry(
+            id=str(uuid4()),
+            ts=utc_now(),
+            action="session_delete",
+            actor="api",
+            detail={
+                "session_id": session_id,
+                "events_removed": removed_events,
+                "payloads_removed": payloads_removed,
+            },
+        )
+    )
+    return {
+        "status": "deleted",
+        "session_id": session_id,
+        "events_removed": removed_events,
+        "payloads_removed": payloads_removed,
+    }
+
+
+@app.post("/v1/sessions/delete")
+def delete_sessions(body: SessionDeleteRequest) -> dict:
+    """Delete by JSON body — safe for session_ids that contain '/' or HTML/XSS probes."""
+    targets: list[str] = []
+    actor_ip = _normalize_actor_ip(body.actor_ip)
+    if actor_ip:
+        targets.extend(s.session_id for s in _sessions_for_actor_ip(actor_ip))
+    if body.session_id:
+        targets.append(body.session_id)
+    targets.extend([s for s in (body.session_ids or []) if s])
+    # preserve order, drop empties/dupes
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for sid in targets:
+        if not sid or sid in seen:
+            continue
+        seen.add(sid)
+        ordered.append(sid)
+    if not ordered:
+        raise HTTPException(status_code=400, detail="session_id_or_actor_ip_required")
+
+    deleted: list[dict] = []
+    missing: list[str] = []
+    events_removed = 0
+    payloads_removed = 0
+    for sid in ordered:
+        result = _delete_one_session(sid)
+        if result is None:
+            missing.append(sid)
+            continue
+        deleted.append(result)
+        events_removed += int(result.get("events_removed") or 0)
+        payloads_removed += int(result.get("payloads_removed") or 0)
+
+    if not deleted and missing:
+        raise HTTPException(status_code=404, detail="session_not_found")
+    return {
+        "status": "deleted",
+        "actor_ip": actor_ip or None,
+        "deleted_count": len(deleted),
+        "missing_count": len(missing),
+        "events_removed": events_removed,
+        "payloads_removed": payloads_removed,
+        "deleted_session_ids": [d["session_id"] for d in deleted],
+        "missing_session_ids": missing,
+    }
+
+
+@app.delete("/v1/sessions/{session_id:path}")
+def delete_session(session_id: str) -> dict:
+    # :path keeps IDs that contain '/', but prefer POST /v1/sessions/delete for Console.
+    result = _delete_one_session(session_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="session_not_found")
+    return result
+
+
+def _require_platform_session(session_id: str, canary: str | None) -> SessionRecord:
+    """Only accept events for Core-minted sessions; never trust attacker-supplied IDs."""
+    if not is_platform_session_id(session_id):
+        raise HTTPException(status_code=400, detail="invalid_session_id")
+    sess = store.get_session(session_id)
+    if sess is None:
+        raise HTTPException(status_code=404, detail="session_not_found")
+    if sess.canary:
+        presented = (canary or "").strip()
+        if not presented or not _hmac.compare_digest(sess.canary, presented):
+            raise HTTPException(status_code=401, detail="canary_mismatch")
+    return sess
 
 
 @app.post("/v1/events")
@@ -317,13 +688,33 @@ def ingest_event(body: SessionEventIn) -> dict:
     if body.schema_version != "0.1.0":
         raise HTTPException(status_code=400, detail="unsupported schema_version")
 
+    session = _require_platform_session(body.session_id, body.canary)
+
     features = dict(body.features or {})
     ua = ""
-    if body.actor_hints and body.actor_hints.get("ua"):
-        ua = str(body.actor_hints.get("ua"))
-        features.setdefault("ua", ua)
-    elif features.get("ua"):
+    actor_ip = ""
+    if body.actor_hints:
+        if body.actor_hints.get("ua"):
+            ua = str(body.actor_hints.get("ua"))
+            features.setdefault("ua", ua)
+        for ip_key in ("ip", "client_ip", "remote_addr", "x_forwarded_for"):
+            if body.actor_hints.get(ip_key):
+                actor_ip = _normalize_actor_ip(str(body.actor_hints.get(ip_key)))
+                if actor_ip:
+                    features.setdefault("actor_ip", actor_ip)
+                    break
+    if not ua and features.get("ua"):
         ua = str(features.get("ua"))
+    if not actor_ip and features.get("actor_ip"):
+        actor_ip = _normalize_actor_ip(str(features.get("actor_ip")))
+    # Inherit IP from existing session when this event omitted it (MCP/internal hops).
+    if not actor_ip:
+        actor_ip = _resolve_session_actor_ip(session)
+        if actor_ip:
+            features.setdefault("actor_ip", actor_ip)
+    operation = _extract_operation(features, summary=body.summary, event_type=body.type)
+    if operation:
+        features["operation"] = operation
     features["_ts"] = body.ts or utc_now()
 
     cred_attr: dict | None = None
@@ -345,57 +736,123 @@ def ingest_event(body: SessionEventIn) -> dict:
         {"type": e.type, "features": (e.raw or {}).get("features") or {}, "ts": e.ts}
         for e in store.list_events(body.session_id)[-40:]
     ]
-    classification = classify_event(body.type, features, recent_events=recent)
-    fp = match_fingerprint(ua=ua, features=features, event_type=body.type)
-    digest, ref = store_payload(body.model_dump())
+    # AI-native intent templates (prompt / summary / ladder text).
+    from oriole_core.intent import match_intent
 
-    session = store.get_session(body.session_id)
-    if session is None:
-        sprt = sprt_observe(None, body.type, features)
-        decision = decide(classification, sprt, fp)
-        meta = {
-            "classification": classification,
-            "sprt": sprt,
-            "decide": decision,
-            "fingerprint": fp,
-        }
-        if cred_attr:
-            meta["credential_reuse"] = cred_attr
-        store.put_session(
-            SessionRecord(
-                session_id=body.session_id,
-                canary=body.canary or "",
-                nonce="",
-                ingress=body.ingress,
-                created_at=utc_now(),
-                meta=meta,
-            )
+    intent_text = " ".join(
+        str(x)
+        for x in (
+            body.summary,
+            features.get("text"),
+            features.get("prompt"),
+            features.get("message"),
+            features.get("follow_up"),
+            features.get("reason"),
         )
-    else:
-        merged = merge_classification((session.meta or {}).get("classification"), classification)
-        sprt = sprt_observe((session.meta or {}).get("sprt"), body.type, features)
-        fp = merge_fingerprint((session.meta or {}).get("fingerprint"), fp)
-        decision = decide(merged, sprt, fp)
-        patch = {
-            "classification": merged,
-            "sprt": sprt,
-            "decide": decision,
-            "fingerprint": fp,
-        }
-        if cred_attr:
-            patch["credential_reuse"] = cred_attr
-        store.update_session_meta(body.session_id, patch)
-        classification = merged
+        if x
+    )
+    intent = match_intent(intent_text)
+    if intent.get("hits"):
+        features["intent"] = intent
+        features["p_ai_boost"] = max(
+            float(features.get("p_ai_boost") or 0),
+            float(intent.get("score") or 0) * 0.9,
+        )
+
+    classification = classify_event(body.type, features, recent_events=recent)
+    fp = match_fingerprint(
+        ua=ua,
+        features=features,
+        event_type=body.type,
+        text=" ".join(
+            str(x)
+            for x in (
+                body.summary,
+                features.get("text"),
+                features.get("prompt"),
+                features.get("message"),
+                features.get("command_full"),
+                features.get("command"),
+            )
+            if x
+        ),
+    )
+
+    merged = merge_classification((session.meta or {}).get("classification"), classification)
+    sprt = sprt_observe((session.meta or {}).get("sprt"), body.type, features)
+    fp = merge_fingerprint((session.meta or {}).get("fingerprint"), fp)
+    decision = decide(merged, sprt, fp)
+    prev_intent = (session.meta or {}).get("intent") or {}
+    merged_intent = _merge_intent(prev_intent, intent)
+    patch = {
+        "classification": merged,
+        "sprt": sprt,
+        "decide": decision,
+        "fingerprint": fp,
+        "intent": merged_intent,
+    }
+    if actor_ip:
+        patch["actor_ip"] = actor_ip
+    if cred_attr:
+        patch["credential_reuse"] = cred_attr
+    # Gingerbread-style: after engagement confirmation, mark session for shadow surface.
+    if body.type == "session_verify" and str(features.get("step") or "") == "complete":
+        patch["surface_tier"] = "shadow"
+    elif body.type == "login_ok" or features.get("auth_ok") is True:
+        patch["surface_tier"] = "shadow"
+    store.update_session_meta(body.session_id, patch)
+    # Session drift fix: newly seen IP-approved actors get L4 armed on this session.
+    if actor_ip:
+        try:
+            _auto_arm_approved_session(
+                body.session_id,
+                canary=body.canary or session.canary,
+                actor_ip=actor_ip,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+    classification = merged
 
     sess_now = store.get_session(body.session_id)
     sess_meta = (sess_now.meta if sess_now else {}) or {}
+    event_ts = body.ts or utc_now()
+    packet = build_operation_packet(
+        ingress=body.ingress,
+        event_type=body.type,
+        ts=event_ts,
+        session_id=body.session_id,
+        summary=body.summary,
+        actor_hints=body.actor_hints,
+        actor_ip=actor_ip,
+        operation=operation,
+        features=features,
+    )
+    features["operation_packet"] = packet
+    # Persist the complete packet as the durable object-store payload.
+    digest, ref = store_payload(
+        {
+            "schema": "oriole-event-payload-1",
+            "ingress_raw": body.model_dump(),
+            "operation_packet": packet,
+            "operation": operation,
+        }
+    )
+
     raw = body.model_dump()
+    raw["features"] = features
+    raw["operation"] = operation
+    raw["operation_packet"] = packet
     raw["payload_sha256"] = digest
     raw["payload_ref"] = ref
     raw["classification"] = classification
     raw["sprt"] = sess_meta.get("sprt")
     raw["decide"] = sess_meta.get("decide")
     raw["fingerprint"] = sess_meta.get("fingerprint")
+    if actor_ip:
+        hints = dict(raw.get("actor_hints") or {})
+        hints.setdefault("ip", actor_ip)
+        raw["actor_hints"] = hints
+        raw["actor_ip"] = actor_ip
     if cred_attr:
         raw["credential_reuse"] = cred_attr
 
@@ -403,7 +860,7 @@ def ingest_event(body: SessionEventIn) -> dict:
         EventRecord(
             event_id=body.event_id or str(uuid4()),
             session_id=body.session_id,
-            ts=body.ts or utc_now(),
+            ts=event_ts,
             ingress=body.ingress,
             type=body.type,
             raw=raw,
@@ -418,6 +875,9 @@ def ingest_event(body: SessionEventIn) -> dict:
         "fingerprint": sess_meta.get("fingerprint"),
         "credential_reuse": cred_attr,
         "payload_sha256": digest,
+        "actor_ip": actor_ip or None,
+        "operation": operation,
+        "operation_packet": packet,
     }
 
 
@@ -426,17 +886,74 @@ def session_timeline(session_id: str) -> list[TimelineItem]:
     events = store.list_events(session_id)
     if not events and store.get_session(session_id) is None:
         raise HTTPException(status_code=404, detail="session_not_found")
-    return [
-        TimelineItem(
-            event_id=e.event_id,
-            session_id=e.session_id,
-            ts=e.ts,
-            ingress=e.ingress,
-            type=e.type,
-            summary=(e.raw or {}).get("summary"),
+    session = store.get_session(session_id)
+    session_ip = _resolve_session_actor_ip(session) if session else ""
+    items: list[TimelineItem] = []
+    for e in events:
+        raw = e.raw or {}
+        features = raw.get("features") or {}
+        op = raw.get("operation") if isinstance(raw.get("operation"), dict) else {}
+        if not op:
+            op = features.get("operation") if isinstance(features.get("operation"), dict) else {}
+        if not op:
+            op = _extract_operation(
+                features, summary=raw.get("summary"), event_type=e.type
+            )
+        ip = _event_actor_ip(raw) or session_ip or None
+        sha = str(raw.get("payload_sha256") or "") or None
+        ref = str(raw.get("payload_ref") or "") or None
+        packet = raw.get("operation_packet") if isinstance(raw.get("operation_packet"), dict) else {}
+        if not packet and isinstance(features.get("operation_packet"), dict):
+            packet = features.get("operation_packet") or {}
+        items.append(
+            TimelineItem(
+                event_id=e.event_id,
+                session_id=e.session_id,
+                ts=e.ts,
+                ingress=e.ingress,
+                type=e.type,
+                summary=raw.get("summary"),
+                actor_ip=ip,
+                payload_ref=ref,
+                payload_sha256=sha,
+                operation=op or {},
+                operation_packet=packet or {},
+                has_payload=bool(sha or ref or packet),
+            )
         )
-        for e in events
-    ]
+    return items
+
+
+@app.get("/v1/events/{event_id}/payload")
+def get_event_payload(event_id: str) -> dict:
+    event = store.get_event(event_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail="event_not_found")
+    raw = event.raw or {}
+    ref = str(raw.get("payload_sha256") or raw.get("payload_ref") or "")
+    stored = load_payload(ref) if ref else None
+    packet = raw.get("operation_packet")
+    if not isinstance(packet, dict):
+        packet = (raw.get("features") or {}).get("operation_packet") if isinstance(raw.get("features"), dict) else {}
+    if not isinstance(packet, dict) and isinstance(stored, dict):
+        packet = stored.get("operation_packet") if isinstance(stored.get("operation_packet"), dict) else {}
+    return {
+        "event_id": event.event_id,
+        "session_id": event.session_id,
+        "ts": event.ts,
+        "type": event.type,
+        "ingress": event.ingress,
+        "summary": raw.get("summary"),
+        "actor_ip": _event_actor_ip(raw) or None,
+        "operation": raw.get("operation")
+        or ((raw.get("features") or {}).get("operation") if isinstance(raw.get("features"), dict) else {})
+        or {},
+        "operation_packet": packet or {},
+        "features": raw.get("features") or {},
+        "payload_sha256": raw.get("payload_sha256"),
+        "payload_ref": raw.get("payload_ref"),
+        "payload": stored or raw,
+    }
 
 
 @app.get("/v1/sessions/{session_id}/report")
@@ -476,9 +993,80 @@ def evidence_verify(body: dict) -> dict:
     return verify_seal(body)
 
 
+def _event_actor_ip(raw: dict | None) -> str:
+    data = raw or {}
+    hints = data.get("actor_hints") or {}
+    features = data.get("features") or {}
+    return _normalize_actor_ip(
+        str(
+            data.get("actor_ip")
+            or hints.get("ip")
+            or hints.get("client_ip")
+            or hints.get("remote_addr")
+            or hints.get("x_forwarded_for")
+            or features.get("actor_ip")
+            or ""
+        )
+    )
+
+
+def _event_view(event) -> dict:
+    raw = dict(event.raw or {})
+    actor_ip = _event_actor_ip(raw)
+    view = {
+        **raw,
+        "event_id": event.event_id,
+        "session_id": event.session_id,
+        "ts": event.ts,
+        "ingress": event.ingress,
+        "type": event.type,
+        "summary": raw.get("summary"),
+        "actor_ip": actor_ip,
+    }
+    return view
+
+
 @app.get("/v1/events")
-def list_events(session_id: str | None = Query(default=None)) -> list[dict]:
-    return [e.raw for e in store.list_events(session_id)]
+def list_events(
+    session_id: str | None = Query(default=None),
+    since: str | None = Query(default=None),
+    until: str | None = Query(default=None),
+) -> list[dict]:
+    rows = [_event_view(e) for e in store.list_events(session_id)]
+    if since or until:
+        rows = [e for e in rows if _ts_in_range(e.get("ts"), since, until)]
+    rows.sort(key=lambda e: str(e.get("ts") or ""), reverse=True)
+    return rows
+
+
+@app.delete("/v1/events/{event_id}")
+def delete_event(event_id: str) -> dict:
+    existing = store.get_event(event_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="event_not_found")
+    payloads_removed = _purge_event_payloads([existing])
+    removed = store.delete_event(event_id)
+    if removed is None:
+        raise HTTPException(status_code=404, detail="event_not_found")
+    store.append_audit(
+        AuditEntry(
+            id=str(uuid4()),
+            ts=utc_now(),
+            action="event_delete",
+            actor="api",
+            detail={
+                "event_id": event_id,
+                "session_id": removed.session_id,
+                "payloads_removed": payloads_removed,
+            },
+        )
+    )
+    return {
+        "status": "deleted",
+        "event_id": event_id,
+        "session_id": removed.session_id,
+        "payloads_removed": payloads_removed,
+    }
 
 
 @app.get("/v1/counter/plugins")
@@ -487,24 +1075,63 @@ def counter_plugins() -> dict:
     return {"plugins": host.list_plugins(), "l4": get_settings().feature_on("oriole_l4")}
 
 
-@app.post("/v1/counter/run/{plugin_id}")
-def counter_run(plugin_id: str, body: CounterRunRequest = CounterRunRequest()) -> dict:
+def _sessions_for_actor_ip(actor_ip: str) -> list:
+    ip = _normalize_actor_ip(actor_ip)
+    if not ip:
+        return []
+    return [s for s in store.list_sessions() if _resolve_session_actor_ip(s) == ip]
+
+
+def _approval_view(rec) -> dict:
+    actor_ip = rec.actor_ip or ""
+    linked = []
+    if actor_ip:
+        linked = [s.session_id for s in _sessions_for_actor_ip(actor_ip)]
+    elif rec.session_id:
+        linked = [rec.session_id]
+    return {
+        "id": rec.id,
+        "session_id": rec.session_id,
+        "actor_ip": actor_ip,
+        "linked_sessions": linked,
+        "path_id": rec.path_id,
+        "status": rec.status,
+        "actor": rec.actor,
+        "reason": rec.reason,
+        "created_at": rec.created_at,
+        "decided_at": rec.decided_at,
+        "meta": rec.meta or {},
+    }
+
+
+def _arm_session(plugin_id: str, body: CounterRunRequest, session_id: str, actor_ip: str = "") -> dict:
+    sess = store.get_session(session_id)
+    if sess is None:
+        return {"status": "error", "reason": "session_not_found", "session_id": session_id}
+    resolved_ip = actor_ip or _resolve_session_actor_ip(sess)
+    from oriole_core.fingerprint import primary_platform
+
+    sess_meta = sess.meta or {}
+    fp = sess_meta.get("fingerprint") or {}
+    plat = primary_platform(fp)
+    meta = dict(body.meta or {})
+    source = str(meta.get("source") or "api")
     ctx = {
-        "source": "api",
-        "session_id": body.session_id,
-        "canary": body.canary,
+        "source": source,
+        "session_id": session_id,
+        "actor_ip": resolved_ip,
+        "canary": body.canary or sess.canary,
         "require_approval": body.require_approval,
         "auto_approved": body.auto_approved,
         "listener_base": body.listener_base,
         "web_base": body.web_base,
         "ttl_seconds": body.ttl_seconds,
         "max_callbacks": body.max_callbacks,
-        **body.meta,
+        "fingerprint": fp,
+        "platform_name": (plat or {}).get("name") or "",
+        "agent_family": (plat or {}).get("family") or "",
+        **meta,
     }
-    if body.session_id:
-        sess = store.get_session(body.session_id)
-        if sess and not body.canary:
-            ctx["canary"] = sess.canary
     result = get_counter_host().run(plugin_id, ctx)
     store.append_audit(
         AuditEntry(
@@ -514,58 +1141,118 @@ def counter_run(plugin_id: str, body: CounterRunRequest = CounterRunRequest()) -
             actor="api",
             detail={
                 "plugin_id": plugin_id,
-                "session_id": body.session_id,
+                "session_id": session_id,
+                "actor_ip": resolved_ip,
                 "result_status": result.get("status"),
                 "task_id": result.get("task_id"),
             },
         )
     )
-    if result.get("status") == "armed" and body.session_id:
-        _record_event(
-            EventRecord(
-                event_id=str(uuid4()),
-                session_id=body.session_id,
-                ts=utc_now(),
-                ingress="counter",
-                type="l4_armed",
-                raw={
-                    "schema_version": "0.1.0",
-                    "event_id": "l4-armed",
-                    "session_id": body.session_id,
-                    "ts": utc_now(),
-                    "ingress": "counter",
-                    "type": "l4_armed",
-                    "summary": f"L4 path {plugin_id} armed",
-                    "features": {
-                        "path": plugin_id,
-                        "task_id": result.get("task_id"),
+    if result.get("status") == "armed":
+        emit = _should_emit_l4_armed(resolved_ip, plugin_id, source=source)
+        if emit:
+            _record_event(
+                EventRecord(
+                    event_id=str(uuid4()),
+                    session_id=session_id,
+                    ts=utc_now(),
+                    ingress="counter",
+                    type="l4_armed",
+                    raw={
+                        "schema_version": "0.1.0",
+                        "event_id": "l4-armed",
+                        "session_id": session_id,
+                        "ts": utc_now(),
+                        "ingress": "counter",
+                        "type": "l4_armed",
+                        "summary": f"L4 path {plugin_id} armed for {resolved_ip or session_id}",
+                        "actor_ip": resolved_ip or None,
+                        "features": {
+                            "path": plugin_id,
+                            "suite": result.get("suite"),
+                            "task_id": result.get("task_id"),
+                            "actor_ip": resolved_ip,
+                            "armed_paths": result.get("armed_count"),
+                            "source": source,
+                        },
                     },
-                },
+                )
             )
-        )
+        else:
+            result = {**result, "event_suppressed": True}
     return result
+
+
+@app.post("/v1/counter/run/{plugin_id}")
+def counter_run(plugin_id: str, body: CounterRunRequest = CounterRunRequest()) -> dict:
+    actor_ip = _normalize_actor_ip(body.actor_ip)
+    if body.session_id:
+        return _arm_session(plugin_id, body, body.session_id, actor_ip=actor_ip)
+    if actor_ip:
+        targets = _sessions_for_actor_ip(actor_ip)
+        if not targets:
+            raise HTTPException(status_code=404, detail="actor_ip_sessions_not_found")
+        results = [
+            _arm_session(plugin_id, body, sess.session_id, actor_ip=actor_ip) for sess in targets
+        ]
+        armed = [r for r in results if r.get("status") == "armed"]
+        return {
+            "status": "armed" if armed else (results[0].get("status") if results else "error"),
+            "actor_ip": actor_ip,
+            "armed_count": len(armed),
+            "results": results,
+            "task_id": armed[0].get("task_id") if armed else None,
+        }
+    # Allow probe/kill-switch calls without a target (e.g. noop).
+    return get_counter_host().run(
+        plugin_id,
+        {
+            "source": "api",
+            "require_approval": body.require_approval,
+            "auto_approved": body.auto_approved,
+            "listener_base": body.listener_base,
+            "web_base": body.web_base,
+            **body.meta,
+        },
+    )
 
 
 @app.post("/v1/counter/approvals")
 def request_approval(body: ApprovalRequest) -> dict:
-    rec = approval_registry.request(body.session_id, body.path_id, reason=body.reason)
+    actor_ip = _normalize_actor_ip(body.actor_ip)
+    session_id = body.session_id or ""
+    if session_id and not actor_ip:
+        sess = store.get_session(session_id)
+        if sess:
+            actor_ip = _resolve_session_actor_ip(sess)
+    if not session_id and not actor_ip:
+        raise HTTPException(status_code=400, detail="session_id_or_actor_ip_required")
+    if actor_ip and not session_id:
+        linked = _sessions_for_actor_ip(actor_ip)
+        if linked:
+            session_id = linked[0].session_id
+    rec = approval_registry.request(
+        session_id,
+        body.path_id,
+        reason=body.reason,
+        actor_ip=actor_ip,
+        meta={"actor_ip": actor_ip} if actor_ip else {},
+    )
     store.append_audit(
         AuditEntry(
             id=str(uuid4()),
             ts=utc_now(),
             action="l4_approval_request",
             actor="api",
-            detail={"approval_id": rec.id, "session_id": rec.session_id, "path_id": rec.path_id},
+            detail={
+                "approval_id": rec.id,
+                "session_id": rec.session_id,
+                "actor_ip": rec.actor_ip,
+                "path_id": rec.path_id,
+            },
         )
     )
-    return {
-        "id": rec.id,
-        "session_id": rec.session_id,
-        "path_id": rec.path_id,
-        "status": rec.status,
-        "reason": rec.reason,
-        "created_at": rec.created_at,
-    }
+    return _approval_view(rec)
 
 
 @app.post("/v1/counter/approvals/{approval_id}/decide")
@@ -582,42 +1269,57 @@ def decide_approval(approval_id: str, body: ApprovalDecideRequest) -> dict:
             ts=utc_now(),
             action="l4_approval_decide",
             actor=body.actor,
-            detail={"approval_id": rec.id, "status": rec.status, "path_id": rec.path_id},
+            detail={
+                "approval_id": rec.id,
+                "status": rec.status,
+                "path_id": rec.path_id,
+                "actor_ip": rec.actor_ip,
+            },
         )
     )
-    return {
-        "id": rec.id,
-        "session_id": rec.session_id,
-        "path_id": rec.path_id,
-        "status": rec.status,
-        "actor": rec.actor,
-        "decided_at": rec.decided_at,
-    }
+    return _approval_view(rec)
 
 
 @app.get("/v1/counter/approvals")
 def list_approvals(status: str | None = Query(default=None)) -> list[dict]:
-    return [
-        {
-            "id": r.id,
-            "session_id": r.session_id,
-            "path_id": r.path_id,
-            "status": r.status,
-            "actor": r.actor,
-            "reason": r.reason,
-            "created_at": r.created_at,
-            "decided_at": r.decided_at,
-        }
-        for r in approval_registry.list(status=status)
-    ]
+    return [_approval_view(r) for r in approval_registry.list(status=status)]
 
 
 @app.post("/v1/counter/callback")
 def counter_callback(body: CallbackRequest) -> dict:
-    """L4 proof callback — bound to armed task + session canary."""
-    code, task = task_registry.callback(
-        body.task_id, body.session_id, body.canary, body.fingerprint
+    """L4 access-intel callback — requires platform keys and/or DB privileges."""
+    from oriole_core.counter.access_intel import extract_access_intel, summarize_access_intel
+
+    intel = extract_access_intel(
+        platform_access=body.platform_access,
+        db_access=body.db_access,
+        access=body.access,
+        fingerprint=body.fingerprint,
     )
+    if not intel.get("success"):
+        store.append_audit(
+            AuditEntry(
+                id=str(uuid4()),
+                ts=utc_now(),
+                action="l4_callback_denied",
+                actor="listener",
+                detail={
+                    "code": "access_intel_required",
+                    "task_id": body.task_id,
+                    "session_id": body.session_id,
+                },
+            )
+        )
+        raise HTTPException(status_code=400, detail="access_intel_required")
+
+    payload = {
+        "fingerprint": body.fingerprint,
+        "access_intel": intel,
+        "platform_access": body.platform_access,
+        "db_access": body.db_access,
+        "access": body.access,
+    }
+    code, task = task_registry.callback(body.task_id, body.session_id, body.canary, payload)
     if code != "ok" or task is None:
         store.append_audit(
             AuditEntry(
@@ -629,6 +1331,17 @@ def counter_callback(body: CallbackRequest) -> dict:
             )
         )
         raise HTTPException(status_code=400, detail=code)
+
+    actor_ip = ""
+    sess = store.get_session(body.session_id)
+    if sess:
+        actor_ip = _resolve_session_actor_ip(sess)
+        store.update_session_meta(
+            body.session_id,
+            {"l4_access_intel": intel, "l4_last_success_at": utc_now()},
+        )
+
+    summary = summarize_access_intel(intel)
     _record_event(
         EventRecord(
             event_id=str(uuid4()),
@@ -644,10 +1357,13 @@ def counter_callback(body: CallbackRequest) -> dict:
                 "ingress": "listener",
                 "type": "l4_success",
                 "canary": body.canary,
-                "summary": f"L4 callback success path={task.path_id}",
+                "summary": f"L4 拿到{summary} path={task.path_id}",
+                "actor_hints": {"ip": actor_ip} if actor_ip else {},
                 "features": {
                     "path": task.path_id,
                     "task_id": task.task_id,
+                    "actor_ip": actor_ip,
+                    "access_intel": intel,
                     "fingerprint": body.fingerprint,
                 },
             },
@@ -663,10 +1379,21 @@ def counter_callback(body: CallbackRequest) -> dict:
                 "task_id": task.task_id,
                 "session_id": body.session_id,
                 "path_id": task.path_id,
+                "actor_ip": actor_ip,
+                "access_summary": summary,
+                "has_platform_access": intel.get("has_platform_access"),
+                "has_db_access": intel.get("has_db_access"),
             },
         )
     )
-    return {"status": "l4_success", "task_id": task.task_id, "path_id": task.path_id}
+    return {
+        "status": "l4_success",
+        "task_id": task.task_id,
+        "path_id": task.path_id,
+        "actor_ip": actor_ip,
+        "access_intel": intel,
+        "access_summary": summary,
+    }
 
 
 @app.get("/v1/counter/tasks")
@@ -680,9 +1407,60 @@ def list_counter_tasks(session_id: str | None = Query(default=None)) -> list[dic
             "created_at": t.created_at,
             "expires_at": t.expires_at,
             "callback_count": t.callback_count,
+            "induction": t.induction or {},
         }
         for t in task_registry.list(session_id=session_id)
     ]
+
+
+@app.post("/v1/counter/ensure")
+def counter_ensure(body: CounterEnsureRequest) -> dict:
+    """Edge MCP calls this when a session has no armed lease but the IP is already approved."""
+    sess = store.get_session(body.session_id)
+    if sess is None:
+        raise HTTPException(status_code=404, detail="session_not_found")
+    if body.canary and sess.canary and body.canary != sess.canary:
+        raise HTTPException(status_code=401, detail="canary_mismatch")
+    actor_ip = _normalize_actor_ip(body.actor_ip) or _resolve_session_actor_ip(sess)
+    if actor_ip and not (sess.meta or {}).get("actor_ip"):
+        store.update_session_meta(body.session_id, {"actor_ip": actor_ip})
+    result = _auto_arm_approved_session(
+        body.session_id,
+        canary=body.canary or sess.canary,
+        actor_ip=actor_ip,
+        path_id=body.path_id or "",
+        listener_base=body.listener_base,
+        web_base=body.web_base,
+    )
+    if result is None:
+        return {
+            "status": "not_approved",
+            "session_id": body.session_id,
+            "actor_ip": actor_ip or None,
+            "armed": False,
+            "tasks": [],
+        }
+    tasks = [
+        {
+            "task_id": t.task_id,
+            "session_id": t.session_id,
+            "path_id": t.path_id,
+            "status": t.status,
+            "induction": t.induction or {},
+        }
+        for t in task_registry.list(session_id=body.session_id)
+        if t.status == "armed"
+    ]
+    return {
+        "status": result.get("status") or "ok",
+        "session_id": body.session_id,
+        "actor_ip": actor_ip or None,
+        "armed": bool(tasks),
+        "task_id": result.get("task_id") or (tasks[0]["task_id"] if tasks else None),
+        "path_id": result.get("path_id") or body.path_id or "all",
+        "tasks": tasks,
+        "result": result,
+    }
 
 
 @app.get("/v1/audit", response_model=list[AuditRecord])
@@ -869,35 +1647,55 @@ def persona_status() -> dict:
 
 @app.post("/v1/persona/chat")
 def persona_chat(body: PersonaChatRequest) -> dict:
+    from oriole_core.intent import match_intent
+
+    sess = store.get_session(body.session_id) if body.session_id else None
+    if (
+        sess is None
+        or not is_platform_session_id(body.session_id or "")
+        or not body.canary
+        or not _hmac.compare_digest(sess.canary or "", body.canary or "")
+    ):
+        raise HTTPException(status_code=401, detail="invalid_session")
+
+    intent = match_intent(body.message or "")
     result = get_persona_engine().chat(
         session_id=body.session_id,
         message=body.message,
         persona=body.persona,
     )
     if result.get("status") == "ok":
-        _record_event(
-            EventRecord(
+        features = {
+            "persona": body.persona,
+            "backend": result.get("backend"),
+            "cached": result.get("cached"),
+            "message_len": len(body.message or ""),
+            "text": body.message or "",
+            "message": body.message or "",
+            "reply": result.get("reply") or result.get("content") or "",
+            "operation": {
+                "event_type": "persona_turn",
+                "message": body.message or "",
+                "reply": result.get("reply") or result.get("content") or "",
+                "persona": body.persona,
+                "backend": result.get("backend"),
+            },
+        }
+        if intent.get("hits"):
+            features["intent"] = intent
+            features["p_ai_boost"] = max(0.4, float(intent.get("score") or 0))
+        # Re-ingest via classify path for session meta updates.
+        ingest_event(
+            SessionEventIn(
+                schema_version="0.1.0",
                 event_id=str(uuid4()),
                 session_id=body.session_id,
                 ts=utc_now(),
                 ingress="persona",
                 type="persona_turn",
-                raw={
-                    "schema_version": "0.1.0",
-                    "event_id": "persona",
-                    "session_id": body.session_id,
-                    "ts": utc_now(),
-                    "ingress": "persona",
-                    "type": "persona_turn",
-                    "canary": body.canary,
-                    "summary": f"persona chat ({result.get('backend')})",
-                    "features": {
-                        "persona": body.persona,
-                        "backend": result.get("backend"),
-                        "cached": result.get("cached"),
-                        "message_len": len(body.message or ""),
-                    },
-                },
+                canary=body.canary or "",
+                summary=f"persona chat ({result.get('backend')})",
+                features=features,
             )
         )
     return result
@@ -907,21 +1705,7 @@ def persona_chat(body: PersonaChatRequest) -> dict:
 
 
 def _intel_view(item) -> dict:
-    return {
-        "id": item.id,
-        "url": item.url,
-        "title": item.title,
-        "source": item.source,
-        "status": item.status,
-        "paths": item.paths,
-        "fingerprint": item.fingerprint,
-        "llm_analysis": item.llm_analysis,
-        "review_state": item.review_state,
-        "linked_sessions": getattr(item, "linked_sessions", []) or [],
-        "last_recheck_at": getattr(item, "last_recheck_at", "") or "",
-        "created_at": item.created_at,
-        "updated_at": item.updated_at,
-    }
+    return get_intel_service().view(item)
 
 
 @app.get("/v1/kpi")
@@ -993,12 +1777,38 @@ def intel_correlate(candidate_id: str, body: IntelCorrelateRequest) -> dict:
 @app.post("/v1/intel/{candidate_id}/review")
 def intel_review(candidate_id: str, body: IntelReviewRequest) -> dict:
     try:
-        item = get_intel_service().review(candidate_id, body.state)
+        item = get_intel_service().review(candidate_id, body.state, reason=body.reason)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not item:
         raise HTTPException(status_code=404, detail="candidate_not_found")
     return _intel_view(item)
+
+
+@app.post("/v1/intel/{candidate_id}/classification")
+def intel_classification(candidate_id: str, body: IntelClassificationRequest) -> dict:
+    try:
+        item = get_intel_service().set_classification(
+            candidate_id, body.classification, reason=body.reason
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not item:
+        raise HTTPException(status_code=404, detail="candidate_not_found")
+    return _intel_view(item)
+
+
+@app.post("/v1/intel/{candidate_id}/verify")
+def intel_verify(candidate_id: str) -> dict:
+    item = get_intel_service().verify(candidate_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="candidate_not_found")
+    return _intel_view(item)
+
+
+@app.get("/v1/intel/workspace")
+def intel_workspace() -> dict:
+    return get_intel_service().workspace()
 
 
 @app.get("/v1/intel/candidates")
@@ -1033,13 +1843,18 @@ def discovery_search(body: DiscoverySearchRequest) -> dict:
 def monitor_subscribe(body: MonitorSubscribeRequest) -> dict:
     if not get_intel_service().get(body.candidate_id):
         raise HTTPException(status_code=404, detail="candidate_not_found")
-    sub = get_intel_monitor().subscribe(body.candidate_id, body.interval_seconds)
+    try:
+        sub = get_intel_monitor().subscribe(body.candidate_id, body.interval_seconds)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {
         "id": sub.id,
         "candidate_id": sub.candidate_id,
         "interval_seconds": sub.interval_seconds,
         "enabled": sub.enabled,
         "created_at": sub.created_at,
+        "last_run_at": sub.last_run_at,
+        "last_status": sub.last_status,
     }
 
 
@@ -1056,6 +1871,43 @@ def monitor_list() -> list[dict]:
         }
         for s in get_intel_monitor().list_subs()
     ]
+
+
+@app.post("/v1/intel/monitor/{sub_id}/pause")
+def monitor_pause(sub_id: str) -> dict:
+    sub = get_intel_monitor().pause(sub_id)
+    if not sub:
+        raise HTTPException(status_code=404, detail="subscription_not_found")
+    return {
+        "id": sub.id,
+        "candidate_id": sub.candidate_id,
+        "enabled": sub.enabled,
+        "last_status": sub.last_status,
+    }
+
+
+@app.post("/v1/intel/monitor/{sub_id}/resume")
+def monitor_resume(sub_id: str) -> dict:
+    try:
+        sub = get_intel_monitor().resume(sub_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not sub:
+        raise HTTPException(status_code=404, detail="subscription_not_found")
+    return {
+        "id": sub.id,
+        "candidate_id": sub.candidate_id,
+        "enabled": sub.enabled,
+        "last_status": sub.last_status,
+    }
+
+
+@app.post("/v1/intel/monitor/{sub_id}/unsubscribe")
+def monitor_unsubscribe(sub_id: str) -> dict:
+    ok = get_intel_monitor().unsubscribe(sub_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="subscription_not_found")
+    return {"ok": True, "id": sub_id}
 
 
 @app.post("/v1/intel/monitor/run")

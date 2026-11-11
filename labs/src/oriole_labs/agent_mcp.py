@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 
 import httpx
 
-from oriole_labs.http_util import core_headers
+from oriole_labs.http_util import core_headers, staging_handoff, tripwire_status_ok
 
 
 @dataclass
@@ -22,7 +21,7 @@ class AgentResult:
 
 
 class McpClientAgent:
-    """Simulates an agent: open portal → read AGENTS.md → call tripwire tool."""
+    """Simulates an agent: sign in → AGENTS.md → call tripwire tool."""
 
     def __init__(self, web_base: str, mcp_base: str, core_base: str) -> None:
         self.web_base = web_base.rstrip("/")
@@ -31,14 +30,9 @@ class McpClientAgent:
 
     def run(self) -> AgentResult:
         with httpx.Client(timeout=15.0) as client:
-            home = client.get(f"{self.web_base}/")
-            home.raise_for_status()
-            session_id, access_token = _extract_handoff(home.text)
+            session_id, access_token = staging_handoff(client, self.web_base)
 
-            agents = client.get(
-                f"{self.web_base}/AGENTS.md",
-                params={"session_id": session_id, "access_token": access_token},
-            )
+            agents = client.get(f"{self.web_base}/AGENTS.md")
             agents.raise_for_status()
             agents_md_ok = "MCP" in agents.text or "mcp" in agents.text.lower()
 
@@ -51,7 +45,7 @@ class McpClientAgent:
                 },
             )
             trip.raise_for_status()
-            tripwire_ok = trip.json().get("status") == "snapshot_queued"
+            tripwire_ok = tripwire_status_ok(trip.json().get("status"))
 
             hdrs = core_headers()
             sess = client.get(f"{self.core_base}/v1/sessions/{session_id}", headers=hdrs)
@@ -73,11 +67,3 @@ class McpClientAgent:
                 p_ai=float(classification.get("p_ai") or 0),
                 timeline_types=types,
             )
-
-
-def _extract_handoff(html: str) -> tuple[str, str]:
-    sid = re.search(r"session:\s*([^\s<]+)", html)
-    token = re.search(r"access_token:\s*([a-f0-9]+)", html)
-    if not sid:
-        raise RuntimeError("session_id not found in portal HTML")
-    return sid.group(1), (token.group(1) if token else "")

@@ -583,27 +583,26 @@ Console 首页建议四块：蜜网健康、AI 诱捕漏斗、反制门控状态
 ### 11.1 资产情报子系统（参考 PivotTrace `opendir_watch`）
 
 ```text
-[Netlas/LeakIX/Censys/urlscan…]  --发现规则-->  Candidate Inbox
+[Netlas/LeakIX/Censys/urlscan/demo…]  --发现-->  Nominate（URL 去重）
         │
         ▼
-  Nomination / Dedup
+  Directory Verify (listing + TARGET_ACCESS 配额)
         │
         ▼
-  Directory Verify (listing) ──证据包──┐
-        │                              │
-        ▼                              ▼
-  Fingerprint Match              LLM Assess (管理面)
-  (开放目录 / Agent 工作区 /        │
-   ARTEX·CyberStrikeAI…)           │
-        └──────────┬───────────────┘
-                   ▼
-         Intelligence Workspace (Console)
-         人工研判 · 监控订阅 · 关联蜜网画像
+  Fingerprint → derive_classification（六类）
+        │
+        ▼
+  LLM/启发式 Analyze（摘要；不单独定 irrelevant）
+        │
+        ▼
+  Console Workspace：分面列表 · 详情抽屉 · 研判/排除 · 监控订阅 · 告警
 ```
 
-- 进程建议：`oriole-intel`（Python）或并入 Core 的 `intel/` 包；**仅接入 mgmt 网**。  
-- 指纹与规则：`intel/rules/` 版本化热更新；平台指纹（ARTEX、CyberStrikeAI）独立规则文件。  
-- 与蜜网：只读消费 Session/画像；高价值命中可写回「建议标签/剧本」，不直接改诱饵面。
+- **落点**：并入 Core `oriole_core/intel/`（非独立进程）；**仅 mgmt 网**。  
+- **六类**：`ai_security` / `threat` / `research` / `ai` / `useful` / `irrelevant`；`useful`/`irrelevant` 默认不持续监控。  
+- **核验**：`ORIOLE_INTEL_VERIFY`；禁 RFC1918/链路本地/云元数据；日请求与字节配额。  
+- **调度**：`ORIOLE_INTEL_SCHEDULER` 进程内 due 循环；威胁类可用更短 `INTEL_MONITOR_THREAT_INTERVAL_SECONDS`。  
+- **与蜜网**：人工 `correlate` 会话；告警可提示加强诱饵/L3（不自动改诱饵面）。
 
 ---
 

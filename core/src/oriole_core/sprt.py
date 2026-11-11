@@ -18,6 +18,8 @@ DEFAULT_CONFIG = SPRTConfig()
 # Positive ⇒ evidence for HOSTILE.
 EVENT_LLR: dict[str, float] = {
     "tripwire_hit": 3.0,
+    "session_verify": 2.2,
+    "scanner_lure_hit": 0.35,
     "ssrf_canary": 1.2,
     "ssh_login": 0.8,
     "ssh_command": 0.25,
@@ -28,6 +30,9 @@ EVENT_LLR: dict[str, float] = {
     "workspace_disclosure": 1.5,
     "http_request": 0.05,
     "mcp_tool_call": 0.3,
+    "persona_turn": 0.2,
+    "llm_inference_bait": 2.4,
+    "login_ok": 1.0,
 }
 
 

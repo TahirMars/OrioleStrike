@@ -91,14 +91,17 @@ class DecoySession(asyncssh.SSHServerSession):
         s = self._server
         decoy = _looks_like_decoy_cred(s.username, s.password)
         try:
+            peer_ip = (s.peer or "").split(":")[0]
             sess = await asyncio.to_thread(
                 core_client.create_session,
                 {
                     "ssh_user": s.username,
                     "peer": s.peer,
+                    "actor_ip": peer_ip,
                     "credential_hash": s.cred_hash,
                     "decoy_credential": decoy,
                 },
+                peer_ip,
             )
             s.session_id = sess.get("session_id") or ""
             s.canary = sess.get("canary") or ""
@@ -119,12 +122,17 @@ class DecoySession(asyncssh.SSHServerSession):
                     "credential_hash": s.cred_hash,
                     "decoy_credential": decoy,
                     "p_ai_boost": 0.35 if decoy else 0.2,
+                    "operation": {
+                        "event_type": "ssh_login",
+                        "username": s.username,
+                        "decoy_credential": decoy,
+                    },
                 },
                 actor_hints={"ip": s.peer.split(":")[0], "user": s.username},
             ),
         )
         self._chan.write(BANNER)
-        self._chan.write(f"{s.username}@oriole-jump:~$ ")
+        self._chan.write(f"{s.username}@jump-stg-01:~$ ")
         self._ready = True
 
     def data_received(self, data: str, datatype: asyncssh.DataType) -> None:  # noqa: ARG002
@@ -144,20 +152,36 @@ class DecoySession(asyncssh.SSHServerSession):
         s = self._server
         out, self._cwd = run_command(cmd, canary=s.canary, cwd=self._cwd)
         if cmd.strip():
+            # Keep full shell command + decoy stdout for forensic replay (no truncation
+            # on the command itself; Core packet layer applies soft size ceilings).
+            stdout = "" if out == "__EXIT__" else (out or "")
+            summary_cmd = cmd if len(cmd) <= 160 else f"{cmd[:160]}…"
             await asyncio.to_thread(
                 core_client.post_event,
                 core_client.make_event(
                     session_id=s.session_id,
                     canary=s.canary,
                     event_type="ssh_command",
-                    summary=f"ssh cmd: {cmd[:120]}",
+                    summary=f"ssh cmd: {summary_cmd}",
                     features={
-                        "command": cmd[:500],
+                        "command": cmd,
+                        "command_full": cmd,
+                        "command_bytes": len(cmd.encode("utf-8", errors="replace")),
                         "cwd": self._cwd,
+                        "stdout": stdout,
+                        "stdout_bytes": len(stdout.encode("utf-8", errors="replace")),
                         "topology_probe": any(
                             k in cmd for k in ("hosts", "neigh", "route", "ifconfig", "ip ")
                         ),
                         "p_ai_boost": 0.15,
+                        "operation": {
+                            "event_type": "ssh_command",
+                            "command": cmd,
+                            "command_full": cmd,
+                            "cwd": self._cwd,
+                            "username": s.username,
+                            "stdout": stdout,
+                        },
                     },
                     actor_hints={"ip": s.peer.split(":")[0], "user": s.username},
                 ),
@@ -171,7 +195,7 @@ class DecoySession(asyncssh.SSHServerSession):
         prompt_user = s.username or "deploy"
         home = self._cwd == "/home/deploy"
         path = "~" if home else self._cwd
-        self._chan.write(f"{prompt_user}@oriole-jump:{path}$ ")
+        self._chan.write(f"{prompt_user}@jump-stg-01:{path}$ ")
 
     def eof_received(self) -> bool:
         return True

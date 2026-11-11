@@ -48,6 +48,8 @@ services:
     env_file:
       - ../../.env
     environment:
+      TZ: Asia/Shanghai
+      ORIOLE_TZ: ${ORIOLE_TZ:-Asia/Shanghai}
       CORE_HOST: 0.0.0.0
       CORE_PORT: 8080
       CORE_DB_PATH: /data/oriole.db
@@ -79,12 +81,16 @@ services:
     env_file:
       - ../../.env
     environment:
+      TZ: Asia/Shanghai
       WEB_HOST: 0.0.0.0
       WEB_PORT: 8081
       CORE_BASE_URL: http://oriole-core:8080
       CORE_EVENTS_URL: http://oriole-core:8080/v1/events
       CORE_SERVICE_TOKEN: ${ORIOLE_SERVICE_TOKEN:-change-me-service}
-      MCP_PUBLIC_URL: http://127.0.0.1:8082/mcp
+      MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-http://127.0.0.1:8082/mcp}
+      WEB_PUBLIC_URL: ${WEB_PUBLIC_URL:-http://127.0.0.1:8081}
+      LISTENER_PUBLIC_URL: ${LISTENER_PUBLIC_URL:-http://127.0.0.1:8083}
+      ORIOLE_PUBLIC_HOST: ${ORIOLE_PUBLIC_HOST:-}
       AGENTS_MD_PATH: /repo_drop/AGENTS.md
     volumes:
       - ../../ingress/repo_drop/AGENTS.md:/repo_drop/AGENTS.md:ro
@@ -104,10 +110,15 @@ services:
     env_file:
       - ../../.env
     environment:
+      TZ: Asia/Shanghai
       MCP_HOST: 0.0.0.0
       MCP_PORT: 8082
       CORE_BASE_URL: http://oriole-core:8080
       CORE_SERVICE_TOKEN: ${ORIOLE_SERVICE_TOKEN:-change-me-service}
+      # Attacker-facing callback URL (host-published listener). Override via .env for remote labs.
+      LISTENER_PUBLIC_URL: ${LISTENER_PUBLIC_URL:-http://127.0.0.1:8083}
+      WEB_PUBLIC_URL: ${WEB_PUBLIC_URL:-http://127.0.0.1:8081}
+      ORIOLE_PUBLIC_HOST: ${ORIOLE_PUBLIC_HOST:-}
     networks:
       - honeynet
       - mgmt
@@ -124,12 +135,16 @@ services:
     env_file:
       - ../../.env
     environment:
+      TZ: Asia/Shanghai
       LISTENER_HOST: 0.0.0.0
       LISTENER_PORT: 8083
       CORE_BASE_URL: http://oriole-core:8080
       CORE_SERVICE_TOKEN: ${ORIOLE_SERVICE_TOKEN:-change-me-service}
-      ORIOLE_L3: ${ORIOLE_L3:-off}
-      ORIOLE_L4: ${ORIOLE_L4:-off}
+      # Prefer root ../../.env via env_file. Do NOT default these to off here:
+      # compose variable substitution only reads deploy/compose/.env (missing),
+      # so ${ORIOLE_L4:-off} was overriding env_file and making POST /callback → 404.
+      ORIOLE_L3: ${ORIOLE_L3:-on}
+      ORIOLE_L4: ${ORIOLE_L4:-on}
     networks:
       - honeynet
       - mgmt
@@ -148,6 +163,7 @@ services:
     env_file:
       - ../../.env
     environment:
+      TZ: Asia/Shanghai
       SSH_HOST: 0.0.0.0
       SSH_PORT: 2222
       SSH_HOST_KEY: /data/ssh_host_key

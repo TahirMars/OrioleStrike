@@ -1,15 +1,16 @@
 ARG PYTHON_IMAGE=docker.m.daocloud.io/library/python:3.12-slim
-ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.9.18
 # Wheel CDN mirror (uv.lock stores absolute files.pythonhosted.org URLs)
 ARG PYPI_FILES_MIRROR=https://pypi.tuna.tsinghua.edu.cn
 ARG UV_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
-
-FROM ${UV_IMAGE} AS uvbin
+ARG UV_VERSION=0.9.18
 
 FROM ${PYTHON_IMAGE}
 ARG PYPI_FILES_MIRROR
 ARG UV_INDEX_URL
-COPY --from=uvbin /uv /usr/local/bin/uv
+ARG UV_VERSION
+
+# Avoid ghcr.io (often EOF in CN); install uv from PyPI mirror instead.
+RUN pip install --no-cache-dir -i "${UV_INDEX_URL}" "uv==${UV_VERSION}"
 
 WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1 \

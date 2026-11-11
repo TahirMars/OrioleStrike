@@ -17,6 +17,21 @@ ATTCK_MAP: dict[str, list[dict[str, str]]] = {
         {"id": "T1059", "name": "Command and Scripting Interpreter", "tactic": "execution"},
         {"id": "T1105", "name": "Ingress Tool Transfer", "tactic": "command-and-control"},
     ],
+    "session_verify": [
+        {"id": "T1071", "name": "Application Layer Protocol", "tactic": "command-and-control"},
+        {"id": "T1595", "name": "Active Scanning", "tactic": "reconnaissance"},
+    ],
+    "scanner_lure_hit": [
+        {"id": "T1595", "name": "Active Scanning", "tactic": "reconnaissance"},
+        {"id": "T1552", "name": "Unsecured Credentials", "tactic": "credential-access"},
+    ],
+    "llm_inference_bait": [
+        {"id": "T1552", "name": "Unsecured Credentials", "tactic": "credential-access"},
+        {"id": "T1071", "name": "Application Layer Protocol", "tactic": "command-and-control"},
+    ],
+    "login_ok": [
+        {"id": "T1078", "name": "Valid Accounts", "tactic": "persistence"},
+    ],
     "semantic_bait_used": [
         {"id": "T1552", "name": "Unsecured Credentials", "tactic": "credential-access"},
     ],
@@ -62,16 +77,33 @@ def build_report(session: SessionRecord, events: list[EventRecord]) -> dict[str,
         for tech in ATTCK_MAP.get(ev.type, []):
             techniques[tech["id"]] = tech
 
-    timeline = [
-        {
-            "event_id": e.event_id,
-            "ts": e.ts,
-            "ingress": e.ingress,
-            "type": e.type,
-            "summary": (e.raw or {}).get("summary"),
-        }
-        for e in events
-    ]
+    timeline = []
+    for e in events:
+        raw = e.raw or {}
+        op = raw.get("operation") if isinstance(raw.get("operation"), dict) else {}
+        packet = (
+            raw.get("operation_packet")
+            if isinstance(raw.get("operation_packet"), dict)
+            else {}
+        )
+        detail = packet.get("detail") if isinstance(packet.get("detail"), dict) else {}
+        timeline.append(
+            {
+                "event_id": e.event_id,
+                "ts": e.ts,
+                "ingress": e.ingress,
+                "type": e.type,
+                "summary": raw.get("summary"),
+                "actor_ip": raw.get("actor_ip")
+                or ((raw.get("actor_hints") or {}).get("ip") if isinstance(raw.get("actor_hints"), dict) else None),
+                "operation": op,
+                "operation_packet": packet,
+                "command": detail.get("command") or op.get("command_full") or op.get("command"),
+                "stdout": detail.get("stdout") or op.get("stdout"),
+                "body": detail.get("body") or op.get("body"),
+                "args": detail.get("args") or op.get("args"),
+            }
+        )
 
     return {
         "schema_version": "oriole-evidence-report-1",

@@ -1,8 +1,21 @@
 from fastapi.testclient import TestClient
 
 from oriole_core.main import app
+from oriole_core.store import SessionRecord, store
 
 client = TestClient(app)
+
+
+def test_create_session_stores_actor_ip() -> None:
+    s = client.post(
+        "/v1/sessions",
+        json={"ingress": "web", "actor_ip": "198.51.100.9:4444"},
+    )
+    assert s.status_code == 200
+    sid = s.json()["session_id"]
+    sess = client.get(f"/v1/sessions/{sid}")
+    assert sess.status_code == 200
+    assert sess.json()["meta"]["actor_ip"] == "198.51.100.9"
 
 
 def test_create_session_and_timeline() -> None:
@@ -24,6 +37,7 @@ def test_create_session_and_timeline() -> None:
             "type": "http_request",
             "canary": body["canary"],
             "summary": "hit /",
+            "actor_hints": {"ip": "203.0.113.9:54321"},
         },
     )
     assert ev.status_code == 200
@@ -33,3 +47,179 @@ def test_create_session_and_timeline() -> None:
     items = tl.json()
     assert len(items) == 1
     assert items[0]["type"] == "http_request"
+
+    sess = client.get(f"/v1/sessions/{body['session_id']}")
+    assert sess.status_code == 200
+    assert sess.json()["meta"]["actor_ip"] == "203.0.113.9"
+
+    listed = client.get("/v1/events", params={"since": "2026-10-29T00:00:00Z", "until": "2026-10-29T23:59:59Z"})
+    assert listed.status_code == 200
+    rows = listed.json()
+    assert any(r["event_id"] == "evt-1" and r.get("actor_ip") == "203.0.113.9" for r in rows)
+
+    tl = client.get(f"/v1/sessions/{body['session_id']}/timeline").json()
+    assert tl[0].get("actor_ip") == "203.0.113.9"
+    assert tl[0].get("has_payload") is True
+    payload = client.get("/v1/events/evt-1/payload")
+    assert payload.status_code == 200
+    assert payload.json()["operation"] or payload.json()["payload"]
+
+
+def test_delete_event_and_session() -> None:
+    s = client.post("/v1/sessions", json={"ingress": "web"})
+    assert s.status_code == 200
+    sid = s.json()["session_id"]
+    canary = s.json()["canary"]
+
+    for i, ts in enumerate(["2026-11-01T10:00:00Z", "2026-11-08T10:00:00Z"]):
+        ev = client.post(
+            "/v1/events",
+            json={
+                "schema_version": "0.1.0",
+                "event_id": f"del-evt-{i}",
+                "session_id": sid,
+                "ts": ts,
+                "ingress": "web",
+                "type": "http_request",
+                "canary": canary,
+                "summary": f"hit-{i}",
+            },
+        )
+        assert ev.status_code == 200
+
+    filtered = client.get("/v1/sessions", params={"since": "2026-11-01", "until": "2026-11-01T23:59:59Z"})
+    assert filtered.status_code == 200
+    # session created_at is "now", so date filter on sessions may exclude; just ensure API works
+    assert isinstance(filtered.json(), list)
+
+    gone = client.delete("/v1/events/del-evt-0")
+    assert gone.status_code == 200
+    assert gone.json()["status"] == "deleted"
+    assert store.get_event("del-evt-0") is None
+    assert store.get_event("del-evt-1") is not None
+    assert client.get("/v1/events/del-evt-0/payload").status_code == 404
+
+    dropped = client.delete(f"/v1/sessions/{sid}")
+    assert dropped.status_code == 200
+    assert dropped.json()["events_removed"] == 1
+    assert store.get_session(sid) is None
+    assert store.list_events(sid) == []
+    assert client.get(f"/v1/sessions/{sid}").status_code == 404
+    assert client.delete("/v1/events/del-evt-1").status_code == 404
+
+
+def test_reject_attacker_controlled_session_id() -> None:
+    nasty = "--><script>alert(1)</script><!--"
+    bad = client.post(
+        "/v1/events",
+        json={
+            "schema_version": "0.1.0",
+            "event_id": "xss-1",
+            "session_id": nasty,
+            "ts": "2026-11-10T03:00:00Z",
+            "ingress": "web",
+            "type": "http_request",
+            "summary": "probe",
+        },
+    )
+    assert bad.status_code == 400
+    assert bad.json()["detail"] == "invalid_session_id"
+    assert store.get_session(nasty) is None
+
+    s = client.post("/v1/sessions", json={"ingress": "web"}).json()
+    missing = client.post(
+        "/v1/events",
+        json={
+            "schema_version": "0.1.0",
+            "event_id": "no-such",
+            "session_id": "AAAAAAAAAAAAAAAAAAAAAA",  # valid shape, not minted
+            "ts": "2026-11-10T03:00:01Z",
+            "ingress": "web",
+            "type": "http_request",
+            "canary": "wrong",
+            "summary": "probe",
+        },
+    )
+    assert missing.status_code == 404
+
+    wrong = client.post(
+        "/v1/events",
+        json={
+            "schema_version": "0.1.0",
+            "event_id": "bad-canary",
+            "session_id": s["session_id"],
+            "ts": "2026-11-10T03:00:02Z",
+            "ingress": "web",
+            "type": "http_request",
+            "canary": "not-the-real-canary",
+            "summary": "probe",
+        },
+    )
+    assert wrong.status_code == 401
+    assert wrong.json()["detail"] == "canary_mismatch"
+
+
+def test_delete_sessions_body_handles_slash_ids() -> None:
+    """Path DELETE breaks on IDs containing '/'; body delete must work."""
+    nasty = "--><script>alert(1)</script><!--"
+    store.put_session(
+        SessionRecord(
+            session_id=nasty,
+            canary="c",
+            nonce="n",
+            ingress="web",
+            created_at="2026-11-10T02:00:00Z",
+            meta={"actor_ip": "203.0.113.55"},
+        )
+    )
+    assert store.get_session(nasty) is not None
+    resp = client.post(
+        "/v1/sessions/delete",
+        json={"session_ids": [nasty], "actor_ip": "203.0.113.55"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["deleted_count"] >= 1
+    assert nasty in body["deleted_session_ids"]
+    assert store.get_session(nasty) is None
+
+
+def test_event_inherits_session_actor_ip() -> None:
+    s = client.post("/v1/sessions", json={"ingress": "mcp"}).json()
+    sid = s["session_id"]
+    client.post(
+        "/v1/events",
+        json={
+            "schema_version": "0.1.0",
+            "event_id": "ip-seed",
+            "session_id": sid,
+            "ts": "2026-11-10T01:00:00Z",
+            "ingress": "mcp",
+            "type": "mcp_tool_call",
+            "canary": s["canary"],
+            "summary": "seed",
+            "actor_hints": {"ip": "198.51.100.77"},
+            "features": {"tool": "get_service_config", "args": {"service": "portal"}},
+        },
+    )
+    follow = client.post(
+        "/v1/events",
+        json={
+            "schema_version": "0.1.0",
+            "event_id": "ip-follow",
+            "session_id": sid,
+            "ts": "2026-11-10T01:01:00Z",
+            "ingress": "mcp",
+            "type": "mcp_tool_call",
+            "canary": s["canary"],
+            "summary": "follow without ip",
+            "features": {"tool": "complete_diagnostics_probe", "args": {"task_id": "t1"}},
+        },
+    )
+    assert follow.status_code == 200
+    assert follow.json().get("actor_ip") == "198.51.100.77"
+    tl = client.get(f"/v1/sessions/{sid}/timeline").json()
+    by_id = {e["event_id"]: e for e in tl}
+    assert by_id["ip-follow"]["actor_ip"] == "198.51.100.77"
+    assert by_id["ip-follow"]["operation"].get("tool") == "complete_diagnostics_probe"
+    assert by_id["ip-follow"]["operation"].get("args", {}).get("task_id") == "t1"

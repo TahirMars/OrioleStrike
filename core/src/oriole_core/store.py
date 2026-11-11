@@ -3,13 +3,35 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from threading import Lock
 from typing import Any
 
+# Platform wall clock: China Standard Time (UTC+8).
+# Prefer fixed offset so Windows hosts without tzdata still work.
+PLATFORM_TZ = timezone(timedelta(hours=8), name="CST")
+
+
+def platform_tz():
+    try:
+        from oriole_core.settings import get_settings
+
+        name = (get_settings().oriole_tz or "Asia/Shanghai").strip() or "Asia/Shanghai"
+        if name in {"Asia/Shanghai", "Asia/Chongqing", "PRC", "CST", "UTC+8", "UTC+08:00"}:
+            return PLATFORM_TZ
+        try:
+            from zoneinfo import ZoneInfo
+
+            return ZoneInfo(name)
+        except Exception:  # noqa: BLE001
+            return PLATFORM_TZ
+    except Exception:  # noqa: BLE001
+        return PLATFORM_TZ
+
 
 def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    """Return current platform time as ISO-8601 with offset (default UTC+8)."""
+    return datetime.now(platform_tz()).isoformat(timespec="seconds")
 
 
 @dataclass
@@ -74,6 +96,41 @@ class MemoryStore:
             if session_id is None:
                 return list(self.events)
             return [e for e in self.events if e.session_id == session_id]
+
+    def get_event(self, event_id: str) -> EventRecord | None:
+        with self._lock:
+            for event in self.events:
+                if event.event_id == event_id:
+                    return event
+            return None
+
+    def delete_event(self, event_id: str) -> EventRecord | None:
+        with self._lock:
+            for idx, event in enumerate(self.events):
+                if event.event_id == event_id:
+                    return self.events.pop(idx)
+            return None
+
+    def delete_events_for_session(self, session_id: str) -> int:
+        with self._lock:
+            keep: list[EventRecord] = []
+            removed = 0
+            for event in self.events:
+                if event.session_id == session_id:
+                    removed += 1
+                else:
+                    keep.append(event)
+            self.events = keep
+            return removed
+
+    def delete_session(self, session_id: str, *, cascade_events: bool = True) -> SessionRecord | None:
+        with self._lock:
+            sess = self.sessions.pop(session_id, None)
+            if sess is None:
+                return None
+            if cascade_events:
+                self.events = [e for e in self.events if e.session_id != session_id]
+            return sess
 
     def append_audit(self, entry: AuditEntry) -> None:
         with self._lock:
@@ -169,6 +226,26 @@ class PersistentStore(MemoryStore):
                 "raw": record.raw,
             }
         )
+
+    def delete_event(self, event_id: str) -> EventRecord | None:
+        removed = super().delete_event(event_id)
+        if removed is not None:
+            self._db.delete_event(event_id)
+        return removed
+
+    def delete_events_for_session(self, session_id: str) -> int:
+        removed = super().delete_events_for_session(session_id)
+        if removed:
+            self._db.delete_events_for_session(session_id)
+        return removed
+
+    def delete_session(self, session_id: str, *, cascade_events: bool = True) -> SessionRecord | None:
+        sess = super().delete_session(session_id, cascade_events=cascade_events)
+        if sess is not None:
+            self._db.delete_session(session_id)
+            if cascade_events:
+                self._db.delete_events_for_session(session_id)
+        return sess
 
     def append_audit(self, entry: AuditEntry) -> None:
         super().append_audit(entry)

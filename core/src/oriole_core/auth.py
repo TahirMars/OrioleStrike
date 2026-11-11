@@ -38,6 +38,9 @@ _SERVICE_RULES: list[tuple[str, re.Pattern[str]]] = [
     ("GET", re.compile(r"^/v1/sessions/[^/]+/timeline$")),
     ("POST", re.compile(r"^/v1/events$")),
     ("POST", re.compile(r"^/v1/enroll(/.*)?$")),
+    # Edge MCP must see / extend armed L4 leases to broadcast callback induction.
+    ("GET", re.compile(r"^/v1/counter/tasks$")),
+    ("POST", re.compile(r"^/v1/counter/ensure$")),
     ("POST", re.compile(r"^/v1/counter/callback$")),
     ("POST", re.compile(r"^/v1/persona/chat$")),
     ("GET", re.compile(r"^/v1/persona/status$")),

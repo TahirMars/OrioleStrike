@@ -21,6 +21,7 @@ def test_mcp_tool_chain_approval_arm_callback(monkeypatch) -> None:
                 "ingress": "mcp",
                 "type": "tripwire_hit",
                 "canary": s["canary"],
+                "actor_hints": {"ip": "198.51.100.20:4444"},
                 "features": {"p_ai_boost": 0.99, "tool": "run_internal_forensics_snapshot"},
             },
         )
@@ -35,13 +36,27 @@ def test_mcp_tool_chain_approval_arm_callback(monkeypatch) -> None:
         req = client.post(
             "/v1/counter/approvals",
             json={
+                "actor_ip": "198.51.100.20",
                 "session_id": s["session_id"],
                 "path_id": "mcp_tool_chain",
                 "reason": "labs",
             },
         )
         assert req.status_code == 200
+        assert req.json()["actor_ip"] == "198.51.100.20"
         aid = req.json()["id"]
+
+        # Same IP should reuse pending approval instead of creating another.
+        again = client.post(
+            "/v1/counter/approvals",
+            json={
+                "actor_ip": "198.51.100.20",
+                "path_id": "mcp_tool_chain",
+                "reason": "dup",
+            },
+        )
+        assert again.json()["id"] == aid
+
         dec = client.post(
             f"/v1/counter/approvals/{aid}/decide",
             json={"status": "approved", "actor": "pytest"},
@@ -50,30 +65,52 @@ def test_mcp_tool_chain_approval_arm_callback(monkeypatch) -> None:
 
         armed = client.post(
             "/v1/counter/run/mcp_tool_chain",
-            json={"session_id": s["session_id"], "canary": s["canary"]},
+            json={"actor_ip": "198.51.100.20"},
         )
         assert armed.status_code == 200
         body = armed.json()
         assert body["status"] == "armed"
-        assert body["task_id"]
-        assert body["induction"]["callback_url"].endswith("/callback")
+        assert body.get("armed_count") == 1
+        task_id = body["task_id"] or body["results"][0]["task_id"]
+        assert task_id
+        assert body["results"][0]["induction"]["callback_url"].endswith("/callback")
+        assert body["results"][0]["induction"]["success_criteria"] == "platform_access_or_db_access"
+        assert body["results"][0]["induction"]["deception_style"] == "stateful_access_gate"
+
+        rejected = client.post(
+            "/v1/counter/callback",
+            json={
+                "session_id": s["session_id"],
+                "canary": s["canary"],
+                "task_id": task_id,
+                "fingerprint": {"os": "linux", "runtime": "labs"},
+            },
+        )
+        assert rejected.status_code == 400
+        assert rejected.json()["detail"] == "access_intel_required"
 
         cb = client.post(
             "/v1/counter/callback",
             json={
                 "session_id": s["session_id"],
                 "canary": s["canary"],
-                "task_id": body["task_id"],
-                "fingerprint": {"os": "linux", "runtime": "labs"},
+                "task_id": task_id,
+                "platform_access": {"api_key": "ak-demo"},
+                "db_access": {"database_url": "postgres://u:p@db/app"},
             },
         )
         assert cb.status_code == 200
         assert cb.json()["status"] == "l4_success"
+        assert cb.json()["access_intel"]["has_platform_access"] is True
+        assert cb.json()["access_intel"]["has_db_access"] is True
 
         tl = client.get(f"/v1/sessions/{s['session_id']}/timeline").json()
         types = [e["type"] for e in tl]
         assert "l4_armed" in types
         assert "l4_success" in types
+
+        sess = client.get(f"/v1/sessions/{s['session_id']}").json()
+        assert sess["meta"]["l4_access_intel"]["success"] is True
 
         plugins = client.get("/v1/counter/plugins").json()
         assert "mcp_tool_chain" in plugins["plugins"]

@@ -18,3 +18,13 @@ os.environ.setdefault("ORIOLE_AUTH", "off")
 os.environ.setdefault("ORIOLE_ADMIN_USER", "admin")
 os.environ.setdefault("ORIOLE_ADMIN_PASSWORD", "test-admin-pass")
 os.environ.setdefault("ORIOLE_SERVICE_TOKEN", "test-service-token")
+os.environ.setdefault("ORIOLE_INTEL_SCHEDULER", "off")
+os.environ.setdefault("ORIOLE_INTEL_VERIFY", "on")
+
+# Settings are cached; clear if already imported by a plugin.
+try:
+    from oriole_core.settings import get_settings
+
+    get_settings.cache_clear()
+except Exception:  # noqa: BLE001
+    pass

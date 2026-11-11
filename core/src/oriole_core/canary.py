@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 import secrets
 from dataclasses import dataclass
+
+# Platform-minted IDs only (secrets.token_urlsafe). Never accept attacker-controlled IDs.
+_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 
 
 @dataclass(frozen=True)
@@ -17,6 +21,10 @@ class SessionTokens:
 
 def new_session_id() -> str:
     return secrets.token_urlsafe(16)
+
+
+def is_platform_session_id(session_id: str) -> bool:
+    return bool(session_id and _SESSION_ID_RE.fullmatch(session_id))
 
 
 def mint_canary(secret: str, session_id: str, ingress: str = "web") -> SessionTokens:

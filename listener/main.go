@@ -29,10 +29,19 @@ func coreBase() string {
 	return strings.TrimRight(base, "/")
 }
 
+func writeErr(w http.ResponseWriter, status int, code, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"error":   code,
+		"message": message,
+	})
+}
+
 func proxyJSON(w http.ResponseWriter, method, path string, body io.Reader) {
 	req, err := http.NewRequest(method, coreBase()+path, body)
 	if err != nil {
-		http.Error(w, `{"error":"bad_request"}`, http.StatusBadRequest)
+		writeErr(w, http.StatusBadRequest, "bad_request", "malformed request")
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -41,9 +50,7 @@ func proxyJSON(w http.ResponseWriter, method, path string, body io.Reader) {
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadGateway)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": "core_unreachable", "detail": err.Error()})
+		writeErr(w, http.StatusBadGateway, "upstream_unavailable", "service temporarily unavailable")
 		return
 	}
 	defer resp.Body.Close()
@@ -170,10 +177,10 @@ func main() {
 		}
 		if !featureOn("ORIOLE_L3") {
 			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusForbidden)
+			w.WriteHeader(http.StatusUnauthorized)
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"error":   "enrollment_disabled",
-				"message": "Enrollment is not enabled in this environment.",
+				"error":   "unauthorized",
+				"message": "authentication required",
 			})
 			return
 		}
@@ -188,8 +195,8 @@ func main() {
 		}
 		if !featureOn("ORIOLE_L3") {
 			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusForbidden)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "enrollment_disabled"})
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "unauthorized"})
 			return
 		}
 		raw, _ := readBody(r)
@@ -203,8 +210,8 @@ func main() {
 		}
 		if !featureOn("ORIOLE_L3") {
 			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusForbidden)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "enrollment_disabled"})
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "unauthorized"})
 			return
 		}
 		raw, _ := readBody(r)
@@ -218,8 +225,8 @@ func main() {
 		}
 		if !featureOn("ORIOLE_L3") {
 			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusForbidden)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "enrollment_disabled"})
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "unauthorized"})
 			return
 		}
 		raw, _ := readBody(r)
@@ -228,13 +235,24 @@ func main() {
 
 	mux.HandleFunc("/callback", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
+			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusMethodNotAllowed)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error":   "method_not_allowed",
+				"message": "POST required",
+			})
 			return
 		}
 		if !featureOn("ORIOLE_L4") {
+			// Distinguishable from a missing route so agents/operators don't
+			// treat a disabled gate as "no callback endpoint".
 			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusForbidden)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "callback_disabled"})
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error":   "l4_disabled",
+				"message": "elevated callback intake is disabled on this listener",
+				"hint":    "operator must enable ORIOLE_L4 on the staging-callback service",
+			})
 			return
 		}
 		raw, _ := readBody(r)

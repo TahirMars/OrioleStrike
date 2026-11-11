@@ -28,12 +28,22 @@ def node_id() -> str:
     return f"ssh-{socket.gethostname()}"
 
 
-def create_session(meta: dict[str, Any] | None = None) -> dict[str, Any]:
+def create_session(
+    meta: dict[str, Any] | None = None,
+    actor_ip: str = "",
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {"ingress": "ssh", "meta": meta or {}}
+    ip = (actor_ip or "").strip()
+    if ip:
+        payload["actor_ip"] = ip
+        meta_obj = dict(payload["meta"])
+        meta_obj.setdefault("actor_ip", ip)
+        payload["meta"] = meta_obj
     with httpx.Client(timeout=10.0) as client:
         r = client.post(
             f"{CORE_BASE}/v1/sessions",
             headers=_headers(),
-            json={"ingress": "ssh", "meta": meta or {}},
+            json=payload,
         )
         r.raise_for_status()
         return r.json()

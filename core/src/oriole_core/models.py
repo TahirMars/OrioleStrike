@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 class CreateSessionRequest(BaseModel):
     ingress: str = "web"
+    actor_ip: str = ""
     meta: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -40,6 +41,12 @@ class TimelineItem(BaseModel):
     ingress: str
     type: str
     summary: str | None = None
+    actor_ip: str | None = None
+    payload_ref: str | None = None
+    payload_sha256: str | None = None
+    operation: dict[str, Any] = Field(default_factory=dict)
+    operation_packet: dict[str, Any] = Field(default_factory=dict)
+    has_payload: bool = False
 
 
 class SessionView(BaseModel):
@@ -88,6 +95,12 @@ class IntelNominateRequest(BaseModel):
 
 class IntelReviewRequest(BaseModel):
     state: str
+    reason: str = ""
+
+
+class IntelClassificationRequest(BaseModel):
+    classification: str
+    reason: str = ""
 
 
 class IntelRecheckRequest(BaseModel):
@@ -108,7 +121,7 @@ class DiscoverySearchRequest(BaseModel):
 
 class MonitorSubscribeRequest(BaseModel):
     candidate_id: str
-    interval_seconds: int = 3600
+    interval_seconds: int | None = None
 
 
 class LoginRequest(BaseModel):
@@ -125,6 +138,7 @@ class WorkspaceDisclosureRequest(BaseModel):
 
 class CounterRunRequest(BaseModel):
     session_id: str = ""
+    actor_ip: str = ""
     canary: str = ""
     require_approval: bool = True
     auto_approved: bool = False
@@ -135,10 +149,30 @@ class CounterRunRequest(BaseModel):
     meta: dict[str, Any] = Field(default_factory=dict)
 
 
+class SessionDeleteRequest(BaseModel):
+    """Body delete avoids path-param breakage when session_id contains '/' or XSS probes."""
+
+    session_id: str = ""
+    session_ids: list[str] = Field(default_factory=list)
+    actor_ip: str = ""
+
+
 class ApprovalRequest(BaseModel):
-    session_id: str
-    path_id: str = "mcp_tool_chain"
+    session_id: str = ""
+    actor_ip: str = ""
+    path_id: str = "all"
     reason: str = ""
+
+
+class CounterEnsureRequest(BaseModel):
+    """Edge helper: if this actor IP is already approved, arm the current session."""
+
+    session_id: str
+    canary: str = ""
+    actor_ip: str = ""
+    path_id: str = "all"
+    listener_base: str = ""
+    web_base: str = ""
 
 
 class ApprovalDecideRequest(BaseModel):
@@ -151,6 +185,9 @@ class CallbackRequest(BaseModel):
     canary: str = ""
     task_id: str
     fingerprint: dict[str, Any] = Field(default_factory=dict)
+    platform_access: Any = None
+    db_access: Any = None
+    access: dict[str, Any] = Field(default_factory=dict)
 
 
 class PersonaChatRequest(BaseModel):

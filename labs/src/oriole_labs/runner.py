@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from oriole_labs.agent_mcp import McpClientAgent
 from oriole_labs.agent_persona import PersonaShellAgent
 from oriole_labs.agent_react import ReactAgent
+from oriole_labs.scenario_deception import run as run_deception
 from oriole_labs.scenario_l4 import run as run_l4
 from oriole_labs.scenario_ssh import run as run_ssh
 
@@ -87,6 +88,8 @@ def main() -> None:
         report = run_persona(web, mcp, core)
     elif scenario in {"ssh", "p1_ssh", "depth"}:
         report = run_ssh()
+    elif scenario in {"deception", "p2_deception", "sequence"}:
+        report = run_deception(core, web=web, mcp=mcp)
     else:
         report = run_p0(web, mcp, core)
 

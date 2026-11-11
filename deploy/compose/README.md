@@ -42,6 +42,8 @@ Edge 容器虽加入 `mgmt` 以便**主动上报**事件到 Core，但 Core **�
 
 `docker.m.daocloud.io/library/<image>:<tag>`
 
+Core / SSH **不再**从 `ghcr.io/astral-sh/uv` 拉镜像（国内常 EOF），改为用清华 PyPI 安装 `uv`。
+
 请直接重试：
 
 ```bash

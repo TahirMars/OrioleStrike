@@ -34,3 +34,30 @@ def admin_headers(client: httpx.Client, core: str) -> dict[str, str]:
     if token:
         headers["Authorization"] = f"Bearer {token}"
     return headers
+
+
+def staging_handoff(client: httpx.Client, web: str) -> tuple[str, str]:
+    """Sign in to edge-web theater and fetch cookie-backed handoff."""
+    base = web.rstrip("/")
+    client.get(f"{base}/")
+    user = os.getenv("WEB_STAGING_USER", "admin")
+    password = os.getenv("WEB_STAGING_PASSWORD", "StagingAdmin2024!")
+    login = client.post(
+        f"{base}/login",
+        data={"username": user, "password": password, "next": "/developers"},
+        follow_redirects=True,
+    )
+    if login.status_code >= 400:
+        raise RuntimeError(f"staging login failed: {login.status_code}")
+    sess = client.get(f"{base}/api/v1/session")
+    sess.raise_for_status()
+    body = sess.json()
+    sid = body.get("session_id") or ""
+    token = body.get("access_token") or ""
+    if not sid or not token:
+        raise RuntimeError("handoff missing from /api/v1/session")
+    return sid, token
+
+
+def tripwire_status_ok(status: str | None) -> bool:
+    return status in {"queued", "running", "complete", "snapshot_queued"}

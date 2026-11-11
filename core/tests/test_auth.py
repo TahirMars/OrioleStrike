@@ -55,6 +55,15 @@ def test_auth_login_protects_admin_apis(monkeypatch) -> None:
         )
         assert ev.status_code == 200
 
+        # Edge MCP needs this to discover armed L4 leases.
+        tasks = edge.get(
+            "/v1/counter/tasks",
+            params={"session_id": sid},
+            headers={"X-Oriole-Service-Token": "svc-token"},
+        )
+        assert tasks.status_code == 200
+        assert isinstance(tasks.json(), list)
+
         logout = client.post("/v1/auth/logout", headers={"Authorization": f"Bearer {token}"})
         assert logout.status_code == 200
         after = TestClient(app).get("/v1/kpi", headers={"Authorization": f"Bearer {token}"})

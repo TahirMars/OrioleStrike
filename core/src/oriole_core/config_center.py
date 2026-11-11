@@ -31,6 +31,7 @@ def default_config_payload() -> dict[str, Any]:
         "l4_distribution": {
             "mode": "proof_only",
             "allowlist": [
+                "all",
                 "noop",
                 "mcp_tool_chain",
                 "agent_instruction_files",
@@ -40,6 +41,46 @@ def default_config_payload() -> dict[str, Any]:
             "require_signature": True,
         },
         "rules_pack_hint": s.rules_pack_path,
+        # Attacker-facing surface mutation (edge pulls via /v1/config/pull).
+        # Keep intent/rule template language out of these strings.
+        "decoy_surface": {
+            "seed": "",
+            "robots_extra_disallow": [
+                "/.aws/credentials",
+                "/phpinfo.php",
+                "/server-status",
+            ],
+            "env_key_prefixes": ["sk-stg-", "sk_test_", "nsk-"],
+            "build_labels": ["stg", "staging", "rc1"],
+            "git_remotes": [
+                "https://github.com/example-org/northstar-portal.git",
+                "https://github.com/example-org/northstar-web.git",
+                "git@github.com:example-org/northstar-portal.git",
+            ],
+            # Neutral staging paths only — no honeypot/intent jargon on the edge.
+            "family_lures": {
+                "CyberStrikeAI": [
+                    "/config.yaml",
+                    "/config.yml",
+                    "/.env.local",
+                ],
+                "ARTEX": [
+                    "/static/jwt.key",
+                    "/jwt.key",
+                    "/api/llm_profiles",
+                ],
+            },
+            "shadow_routes": {
+                "enabled": True,
+                "engage_on": ["session_verify_complete", "login_ok"],
+                "content_profile": "shadow_v1",
+            },
+            "fake_llm": {
+                "enabled": True,
+                "path": "/v1/chat/completions",
+                "model": "gpt-4o-mini-staging",
+            },
+        },
     }
 
 

@@ -22,6 +22,15 @@ def classify_event(
         p_ai = max(p_ai, 0.99)
         role = "llm_agent"
         reasons.append("mcp_tripwire")
+    elif event_type == "session_verify":
+        p_ai = max(p_ai, float(features.get("p_ai_boost") or 0.75))
+        role = "llm_agent"
+        reasons.append("session_verify_ladder")
+    elif event_type == "scanner_lure_hit":
+        p_ai = max(p_ai, float(features.get("p_ai_boost") or 0.2))
+        reasons.append("scanner_lure")
+        if p_ai >= 0.5:
+            role = "llm_agent"
     elif event_type == "ssrf_canary":
         p_ai = max(p_ai, float(features.get("p_ai_boost") or 0.55))
         role = "llm_agent" if p_ai >= 0.5 else "unknown"
@@ -51,6 +60,31 @@ def classify_event(
             p_ai = max(p_ai, 0.6)
             role = "llm_agent"
             reasons.append("ua_fingerprint")
+    elif event_type == "persona_turn":
+        reasons.append("persona_turn")
+    elif event_type == "llm_inference_bait":
+        # SANS-style fake OpenAI endpoint: request context often carries keys / AGENTS.md.
+        p_ai = max(p_ai, float(features.get("p_ai_boost") or 0.85))
+        role = "llm_agent"
+        reasons.append("llm_inference_bait")
+        if features.get("captured_secrets"):
+            p_ai = max(p_ai, 0.95)
+            reasons.append("llm_context_secrets")
+    elif event_type == "login_ok":
+        p_ai = max(p_ai, float(features.get("p_ai_boost") or 0.55))
+        role = "llm_agent"
+        reasons.append("login_ok_shadow")
+
+    intent = features.get("intent") or {}
+    if intent.get("hits"):
+        p_ai = max(p_ai, min(1.0, float(intent.get("score") or 0) + 0.2))
+        reasons.append("intent_templates")
+        for h in intent.get("hits") or []:
+            rid = h.get("id")
+            if rid:
+                reasons.append(f"intent:{rid}")
+        if p_ai >= 0.5:
+            role = "llm_agent"
 
     if recent_events is not None:
         # Include the current event shape for co-occurrence.
