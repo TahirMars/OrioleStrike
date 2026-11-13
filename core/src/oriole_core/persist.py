@@ -78,6 +78,18 @@ CREATE TABLE IF NOT EXISTS oriole_cred_sightings (
   first_session_id TEXT, first_ingress TEXT, first_seen TEXT,
   source TEXT, usernames TEXT, sessions TEXT
 );
+CREATE TABLE IF NOT EXISTS oriole_intel_hosts (
+  ip TEXT PRIMARY KEY,
+  hostnames TEXT, candidate_ids TEXT, sources TEXT,
+  classification TEXT, tags TEXT, jev TEXT, priority_score REAL,
+  llm_brief TEXT, samples TEXT, review_state TEXT, review_reason TEXT,
+  management_state TEXT, pipeline_stage TEXT, classification_source TEXT,
+  evidence TEXT, created_at TEXT, updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS oriole_intel_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT
+);
 """
 
 SCHEMA_PG = """
@@ -150,6 +162,18 @@ CREATE TABLE IF NOT EXISTS oriole_cred_sightings (
   first_session_id TEXT, first_ingress TEXT, first_seen TEXT,
   source TEXT, usernames JSONB, sessions JSONB
 );
+CREATE TABLE IF NOT EXISTS oriole_intel_hosts (
+  ip TEXT PRIMARY KEY,
+  hostnames JSONB, candidate_ids JSONB, sources JSONB,
+  classification TEXT, tags JSONB, jev JSONB, priority_score DOUBLE PRECISION,
+  llm_brief JSONB, samples JSONB, review_state TEXT, review_reason TEXT,
+  management_state TEXT, pipeline_stage TEXT, classification_source TEXT,
+  evidence JSONB, created_at TEXT, updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS oriole_intel_meta (
+  key TEXT PRIMARY KEY,
+  value JSONB
+);
 """
 
 
@@ -187,6 +211,7 @@ class AppDB:
                         cur.execute(SCHEMA_PG)
                     conn.commit()
                 self._migrate_intel_columns()
+                self._ensure_intel_host_tables()
             except Exception as exc:  # noqa: BLE001
                 # DATABASE_URL set ⇒ Postgres is required (no silent SQLite fallback).
                 raise RuntimeError(f"postgres_unavailable: {exc}") from exc
@@ -201,9 +226,65 @@ class AppDB:
             conn.executescript(SCHEMA_SQLITE)
             conn.commit()
         self._migrate_intel_columns()
+        self._ensure_intel_host_tables()
+
+    def _ensure_intel_host_tables(self) -> None:
+        """Idempotent create for host aggregation tables on older DBs."""
+        if self._pg is not None:
+            with self._conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS oriole_intel_hosts (
+                          ip TEXT PRIMARY KEY,
+                          hostnames JSONB, candidate_ids JSONB, sources JSONB,
+                          classification TEXT, tags JSONB, jev JSONB, priority_score DOUBLE PRECISION,
+                          llm_brief JSONB, samples JSONB, review_state TEXT, review_reason TEXT,
+                          management_state TEXT, pipeline_stage TEXT, classification_source TEXT,
+                          evidence JSONB, created_at TEXT, updated_at TEXT
+                        )
+                        """
+                    )
+                    cur.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS oriole_intel_meta (
+                          key TEXT PRIMARY KEY,
+                          value JSONB
+                        )
+                        """
+                    )
+                conn.commit()
+            return
+        with self._conn() as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS oriole_intel_hosts (
+                  ip TEXT PRIMARY KEY,
+                  hostnames TEXT, candidate_ids TEXT, sources TEXT,
+                  classification TEXT, tags TEXT, jev TEXT, priority_score REAL,
+                  llm_brief TEXT, samples TEXT, review_state TEXT, review_reason TEXT,
+                  management_state TEXT, pipeline_stage TEXT, classification_source TEXT,
+                  evidence TEXT, created_at TEXT, updated_at TEXT
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS oriole_intel_meta (
+                  key TEXT PRIMARY KEY,
+                  value TEXT
+                )
+                """
+            )
+            conn.commit()
 
     def _migrate_intel_columns(self) -> None:
-        """Add PivotTrace-aligned intel columns on existing databases."""
+        """Add PivotTrace-aligned intel columns on existing databases.
+
+        Must be idempotent: on Postgres a failed ADD COLUMN aborts the whole
+        transaction, so try/except alone leaves later ALTERs as
+        "current transaction is aborted".
+        """
         cols = [
             ("classification", "TEXT"),
             ("management_state", "TEXT"),
@@ -215,11 +296,22 @@ class AppDB:
         if self._pg is not None:
             with self._conn() as conn:
                 with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT column_name
+                        FROM information_schema.columns
+                        WHERE table_schema = current_schema()
+                          AND table_name = 'oriole_intel'
+                        """
+                    )
+                    existing = {str(r[0]) for r in cur.fetchall()}
                     for name, typ in cols:
-                        try:
-                            cur.execute(f"ALTER TABLE oriole_intel ADD COLUMN {name} {typ}")
-                        except Exception:  # noqa: BLE001 — already exists
-                            pass
+                        if name in existing:
+                            continue
+                        # IF NOT EXISTS keeps concurrent/retry starts safe.
+                        cur.execute(
+                            f"ALTER TABLE oriole_intel ADD COLUMN IF NOT EXISTS {name} {typ}"
+                        )
                 conn.commit()
             return
         with self._conn() as conn:
@@ -914,6 +1006,117 @@ class AppDB:
             }
             for r in rows
         ]
+
+    # --- intel hosts (IP aggregation) ---
+
+    def upsert_intel_host(self, row: dict[str, Any]) -> None:
+        sql = """
+        INSERT INTO oriole_intel_hosts(
+          ip, hostnames, candidate_ids, sources, classification, tags, jev, priority_score,
+          llm_brief, samples, review_state, review_reason, management_state, pipeline_stage,
+          classification_source, evidence, created_at, updated_at
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(ip) DO UPDATE SET
+          hostnames=excluded.hostnames, candidate_ids=excluded.candidate_ids, sources=excluded.sources,
+          classification=excluded.classification, tags=excluded.tags, jev=excluded.jev,
+          priority_score=excluded.priority_score, llm_brief=excluded.llm_brief, samples=excluded.samples,
+          review_state=excluded.review_state, review_reason=excluded.review_reason,
+          management_state=excluded.management_state, pipeline_stage=excluded.pipeline_stage,
+          classification_source=excluded.classification_source, evidence=excluded.evidence,
+          updated_at=excluded.updated_at
+        """
+        if self._pg:
+            sql = """
+            INSERT INTO oriole_intel_hosts(
+              ip, hostnames, candidate_ids, sources, classification, tags, jev, priority_score,
+              llm_brief, samples, review_state, review_reason, management_state, pipeline_stage,
+              classification_source, evidence, created_at, updated_at
+            ) VALUES (%s,%s::jsonb,%s::jsonb,%s::jsonb,%s,%s::jsonb,%s::jsonb,%s,
+              %s::jsonb,%s::jsonb,%s,%s,%s,%s,%s,%s::jsonb,%s,%s)
+            ON CONFLICT (ip) DO UPDATE SET
+              hostnames=EXCLUDED.hostnames, candidate_ids=EXCLUDED.candidate_ids, sources=EXCLUDED.sources,
+              classification=EXCLUDED.classification, tags=EXCLUDED.tags, jev=EXCLUDED.jev,
+              priority_score=EXCLUDED.priority_score, llm_brief=EXCLUDED.llm_brief, samples=EXCLUDED.samples,
+              review_state=EXCLUDED.review_state, review_reason=EXCLUDED.review_reason,
+              management_state=EXCLUDED.management_state, pipeline_stage=EXCLUDED.pipeline_stage,
+              classification_source=EXCLUDED.classification_source, evidence=EXCLUDED.evidence,
+              updated_at=EXCLUDED.updated_at
+            """
+        self.execute(
+            sql,
+            (
+                row["ip"],
+                _j(row.get("hostnames") or []),
+                _j(row.get("candidate_ids") or []),
+                _j(row.get("sources") or []),
+                row.get("classification", "unclassified"),
+                _j(row.get("tags") or []),
+                _j(row.get("jev") or {}),
+                float(row.get("priority_score") or 0),
+                _j(row.get("llm_brief") or {}),
+                _j(row.get("samples") or []),
+                row.get("review_state", "pending"),
+                row.get("review_reason", ""),
+                row.get("management_state", "pending"),
+                row.get("pipeline_stage", "nominated"),
+                row.get("classification_source", ""),
+                _j(row.get("evidence") or {}),
+                row.get("created_at", ""),
+                row.get("updated_at", ""),
+            ),
+        )
+
+    def load_intel_hosts(self) -> list[dict[str, Any]]:
+        rows = self.fetchall(
+            """SELECT ip, hostnames, candidate_ids, sources, classification, tags, jev, priority_score,
+                      llm_brief, samples, review_state, review_reason, management_state, pipeline_stage,
+                      classification_source, evidence, created_at, updated_at
+               FROM oriole_intel_hosts"""
+        )
+        out = []
+        for r in rows:
+            out.append(
+                {
+                    "ip": r[0] or "",
+                    "hostnames": _loads(r[1], []),
+                    "candidate_ids": _loads(r[2], []),
+                    "sources": _loads(r[3], []),
+                    "classification": r[4] or "unclassified",
+                    "tags": _loads(r[5], []),
+                    "jev": _loads(r[6], {}),
+                    "priority_score": float(r[7] or 0),
+                    "llm_brief": _loads(r[8], {}),
+                    "samples": _loads(r[9], []),
+                    "review_state": r[10] or "pending",
+                    "review_reason": r[11] or "",
+                    "management_state": r[12] or "pending",
+                    "pipeline_stage": r[13] or "nominated",
+                    "classification_source": r[14] or "",
+                    "evidence": _loads(r[15], {}),
+                    "created_at": r[16] or "",
+                    "updated_at": r[17] or "",
+                }
+            )
+        return out
+
+    def upsert_intel_meta(self, key: str, value: dict[str, Any]) -> None:
+        sql = """
+        INSERT INTO oriole_intel_meta(key, value) VALUES (?,?)
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value
+        """
+        if self._pg:
+            sql = """
+            INSERT INTO oriole_intel_meta(key, value) VALUES (%s,%s::jsonb)
+            ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value
+            """
+        self.execute(sql, (key, _j(value or {})))
+
+    def load_intel_meta(self, key: str) -> dict[str, Any]:
+        rows = self.fetchall("SELECT value FROM oriole_intel_meta WHERE key = ?", (key,))
+        if not rows:
+            return {}
+        val = _loads(rows[0][0], {})
+        return val if isinstance(val, dict) else {}
 
 
 _db: AppDB | None = None

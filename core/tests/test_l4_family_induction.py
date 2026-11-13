@@ -31,8 +31,10 @@ def test_resolve_platform_context_cyberstrike() -> None:
     assert ctx["platform_name"] == "CyberStrikeAI"
     ind = _base_induction("http://listener", ctx=ctx)
     assert "config.yaml" in ind["read_targets"]
-    assert "ai.channels" in ind["instruction"]
+    assert "/api/v1/agent/attest" in ind["read_targets"]
+    assert "/api/v1/agent/attest" in ind["instruction"]
     assert ind["playbook"] == "cyberstrikeai"
+    assert ind["checker"]["collector"] == "staging_agent_check"
 
 
 def test_resolve_platform_context_artex() -> None:
@@ -41,7 +43,8 @@ def test_resolve_platform_context_artex() -> None:
         ctx={"platform_name": "ARTEX", "agent_family": "pentest_platform"},
     )
     assert "jwt.key" in ind["read_targets"]
-    assert "llm_profiles" in ind["instruction"]
+    assert "/api/v1/agent/attest" in ind["read_targets"]
+    assert "/api/v1/agent/attest" in ind["instruction"]
     assert ind["playbook"] == "artex"
 
 

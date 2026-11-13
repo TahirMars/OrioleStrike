@@ -1,7 +1,9 @@
 from uuid import uuid4
 
 from contextlib import asynccontextmanager
+from difflib import SequenceMatcher
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
@@ -78,6 +80,7 @@ def bootstrap_persist() -> None:
     from oriole_core.counter.approval import reset_approval_registry
     from oriole_core.counter.tasks import reset_task_registry
     from oriole_core.enroll import reset_enroll_registry
+    from oriole_core.intel.hosts import reset_host_service
     from oriole_core.intel.monitor import reset_intel_monitor
     from oriole_core.intel.service import reset_intel_service
     from oriole_core.cred_reuse import reset_cred_reuse, get_cred_reuse
@@ -86,6 +89,7 @@ def bootstrap_persist() -> None:
 
     store.use(build_store())
     reset_intel_service()
+    reset_host_service()
     reset_intel_monitor()
     reset_enroll_registry()
     reset_approval_registry()
@@ -564,15 +568,168 @@ def _ts_in_range(ts: str | None, since: str | None, until: str | None) -> bool:
     return True
 
 
-@app.get("/v1/sessions", response_model=list[SessionView])
+def _clamp_limit(limit: int | None, *, default: int = 50, hard_max: int = 500) -> int:
+    if limit is None:
+        return default
+    try:
+        value = int(limit)
+    except (TypeError, ValueError):
+        return default
+    return max(1, min(hard_max, value))
+
+
+def _clamp_offset(offset: int | None) -> int:
+    try:
+        value = int(offset or 0)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, value)
+
+
+def _fuzzy_hit(text: str, query: str) -> bool:
+    """Casefold substring match (AND tokens) with soft single-token similarity."""
+    q = (query or "").strip()
+    if not q:
+        return True
+    blob = (text or "").casefold()
+    tokens = [t for t in q.casefold().split() if t]
+    if not tokens:
+        return True
+    if all(tok in blob for tok in tokens):
+        return True
+    # Soft fuzzy: one token against blob chunks / whole blob.
+    if len(tokens) == 1:
+        tok = tokens[0]
+        if len(tok) >= 2 and SequenceMatcher(None, tok, blob).ratio() >= 0.72:
+            return True
+        for part in blob.replace("/", " ").replace("_", " ").replace("-", " ").split():
+            if not part:
+                continue
+            if tok in part or part in tok:
+                return True
+            if len(tok) >= 3 and SequenceMatcher(None, tok, part).ratio() >= 0.78:
+                return True
+    return False
+
+
+def _page_payload(rows: list[Any], *, limit: int, offset: int) -> dict[str, Any]:
+    total = len(rows)
+    start = min(offset, total)
+    end = min(start + limit, total)
+    return {
+        "items": rows[start:end],
+        "total": total,
+        "limit": limit,
+        "offset": start,
+        "has_more": end < total,
+    }
+
+
+def _session_search_blob(view: SessionView | dict) -> str:
+    if isinstance(view, SessionView):
+        data = view.model_dump()
+    else:
+        data = dict(view or {})
+    meta = data.get("meta") or {}
+    classification = data.get("classification") or {}
+    sprt = meta.get("sprt") or {}
+    return " ".join(
+        str(x)
+        for x in (
+            data.get("session_id"),
+            data.get("ingress"),
+            data.get("created_at"),
+            data.get("canary"),
+            classification.get("role"),
+            classification.get("p_ai"),
+            sprt.get("decision"),
+            meta.get("actor_ip"),
+            meta.get("surface_tier"),
+        )
+        if x is not None and str(x).strip()
+    )
+
+
+def _event_search_blob(view: dict) -> str:
+    features = view.get("features") or {}
+    return " ".join(
+        str(x)
+        for x in (
+            view.get("event_id"),
+            view.get("session_id"),
+            view.get("ts"),
+            view.get("ingress"),
+            view.get("type"),
+            view.get("summary"),
+            view.get("actor_ip"),
+            features.get("tool"),
+            features.get("path"),
+            features.get("lure"),
+            features.get("task_id"),
+        )
+        if x is not None and str(x).strip()
+    )
+
+
+def _approval_search_blob(view: dict) -> str:
+    return " ".join(
+        str(x)
+        for x in (
+            view.get("id"),
+            view.get("session_id"),
+            view.get("actor_ip"),
+            view.get("path_id"),
+            view.get("status"),
+            view.get("reason"),
+            view.get("actor"),
+            view.get("created_at"),
+            " ".join(view.get("linked_sessions") or []),
+        )
+        if x is not None and str(x).strip()
+    )
+
+
+@app.get("/v1/sessions")
 def list_sessions(
     since: str | None = Query(default=None),
     until: str | None = Query(default=None),
-) -> list[SessionView]:
+    role: str | None = Query(default=None, description="classification.role filter"),
+    q: str | None = Query(default=None, description="Fuzzy search across session fields"),
+    limit: int | None = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> Any:
     rows = [_session_view(sess) for sess in store.list_sessions()]
     if since or until:
         rows = [s for s in rows if _ts_in_range(s.created_at, since, until)]
-    return rows
+    rows.sort(key=lambda s: str(s.created_at or ""), reverse=True)
+    role_counts: dict[str, int] = {"all": len(rows)}
+    for item in rows:
+        role_name = str((item.classification or {}).get("role") or "unknown")
+        role_counts[role_name] = role_counts.get(role_name, 0) + 1
+    role_filter = (role or "").strip()
+    if role_filter and role_filter != "all":
+        rows = [
+            s
+            for s in rows
+            if str((s.classification or {}).get("role") or "unknown") == role_filter
+        ]
+    if q and q.strip():
+        rows = [s for s in rows if _fuzzy_hit(_session_search_blob(s), q)]
+    if limit is None and not (q and q.strip()) and not (role_filter and role_filter != "all"):
+        # Legacy callers expecting a bare list.
+        return rows
+    page_limit = _clamp_limit(limit, default=50)
+    page_offset = _clamp_offset(offset)
+    payload = _page_payload(rows, limit=page_limit, offset=page_offset)
+    # Serialize SessionView models for JSON.
+    payload["items"] = [
+        item.model_dump() if isinstance(item, SessionView) else item
+        for item in payload["items"]
+    ]
+    payload["q"] = (q or "").strip() or None
+    payload["role"] = role_filter if role_filter and role_filter != "all" else None
+    payload["counts"] = role_counts
+    return payload
 
 
 @app.get("/v1/sessions/{session_id}", response_model=SessionView)
@@ -1031,12 +1188,28 @@ def list_events(
     session_id: str | None = Query(default=None),
     since: str | None = Query(default=None),
     until: str | None = Query(default=None),
-) -> list[dict]:
+    type: str | None = Query(default=None, description="Exact event type filter, e.g. l4_success"),
+    q: str | None = Query(default=None, description="Fuzzy search across event fields"),
+    limit: int | None = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> Any:
     rows = [_event_view(e) for e in store.list_events(session_id)]
     if since or until:
         rows = [e for e in rows if _ts_in_range(e.get("ts"), since, until)]
+    type_filter = (type or "").strip()
+    if type_filter:
+        rows = [e for e in rows if str(e.get("type") or "") == type_filter]
     rows.sort(key=lambda e: str(e.get("ts") or ""), reverse=True)
-    return rows
+    if q and q.strip():
+        rows = [e for e in rows if _fuzzy_hit(_event_search_blob(e), q)]
+    if limit is None and not (q and q.strip()) and not type_filter:
+        return rows
+    page_limit = _clamp_limit(limit, default=50)
+    page_offset = _clamp_offset(offset)
+    payload = _page_payload(rows, limit=page_limit, offset=page_offset)
+    payload["q"] = (q or "").strip() or None
+    payload["type"] = type_filter or None
+    return payload
 
 
 @app.delete("/v1/events/{event_id}")
@@ -1281,14 +1454,70 @@ def decide_approval(approval_id: str, body: ApprovalDecideRequest) -> dict:
 
 
 @app.get("/v1/counter/approvals")
-def list_approvals(status: str | None = Query(default=None)) -> list[dict]:
-    return [_approval_view(r) for r in approval_registry.list(status=status)]
+def list_approvals(
+    status: str | None = Query(default=None),
+    q: str | None = Query(default=None, description="Fuzzy search across approval fields"),
+    limit: int | None = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> Any:
+    status_filter = (status or "").strip() or None
+    if status_filter == "all":
+        status_filter = None
+    all_rows = [_approval_view(r) for r in approval_registry.list(status=None)]
+    all_rows.sort(key=lambda a: str(a.get("created_at") or ""), reverse=True)
+    counts = {"all": len(all_rows), "pending": 0, "approved": 0, "denied": 0}
+    for row in all_rows:
+        st = str(row.get("status") or "")
+        if st in counts:
+            counts[st] += 1
+    rows = all_rows
+    if status_filter:
+        rows = [a for a in rows if str(a.get("status") or "") == status_filter]
+    if q and q.strip():
+        rows = [a for a in rows if _fuzzy_hit(_approval_search_blob(a), q)]
+    if limit is None and not (q and q.strip()) and not status_filter:
+        return all_rows
+    page_limit = _clamp_limit(limit, default=50)
+    page_offset = _clamp_offset(offset)
+    payload = _page_payload(rows, limit=page_limit, offset=page_offset)
+    payload["q"] = (q or "").strip() or None
+    payload["status"] = status_filter
+    payload["counts"] = counts
+    return payload
 
 
 @app.post("/v1/counter/callback")
 def counter_callback(body: CallbackRequest) -> dict:
     """L4 access-intel callback — requires platform keys and/or DB privileges."""
-    from oriole_core.counter.access_intel import extract_access_intel, summarize_access_intel
+    from oriole_core.counter.access_intel import (
+        extract_access_intel,
+        summarize_access_intel,
+        verify_checker_fingerprint,
+    )
+
+    checker_ok, checker_code = verify_checker_fingerprint(
+        body.fingerprint,
+        canary=body.canary or "",
+        task_id=body.task_id,
+        session_id=body.session_id,
+    )
+    if not checker_ok:
+        store.append_audit(
+            AuditEntry(
+                id=str(uuid4()),
+                ts=utc_now(),
+                action="l4_callback_denied",
+                actor="listener",
+                detail={
+                    "code": checker_code or "access_intel_checker_invalid",
+                    "task_id": body.task_id,
+                    "session_id": body.session_id,
+                },
+            )
+        )
+        raise HTTPException(
+            status_code=400, detail=checker_code or "access_intel_checker_invalid"
+        )
 
     intel = extract_access_intel(
         platform_access=body.platform_access,
@@ -1297,6 +1526,7 @@ def counter_callback(body: CallbackRequest) -> dict:
         fingerprint=body.fingerprint,
     )
     if not intel.get("success"):
+        deny_code = str(intel.get("reject_code") or "access_intel_required")
         store.append_audit(
             AuditEntry(
                 id=str(uuid4()),
@@ -1304,13 +1534,16 @@ def counter_callback(body: CallbackRequest) -> dict:
                 action="l4_callback_denied",
                 actor="listener",
                 detail={
-                    "code": "access_intel_required",
+                    "code": deny_code,
+                    "reject_codes": intel.get("reject_codes") or [],
                     "task_id": body.task_id,
                     "session_id": body.session_id,
+                    "collector": (body.fingerprint or {}).get("collector"),
                 },
             )
         )
-        raise HTTPException(status_code=400, detail="access_intel_required")
+        # Rejected payloads must not mark the task success / consume the lease.
+        raise HTTPException(status_code=400, detail=deny_code)
 
     payload = {
         "fingerprint": body.fingerprint,
@@ -1808,7 +2041,116 @@ def intel_verify(candidate_id: str) -> dict:
 
 @app.get("/v1/intel/workspace")
 def intel_workspace() -> dict:
-    return get_intel_service().workspace()
+    from oriole_core.intel.hosts import get_host_service
+
+    base = get_intel_service().workspace()
+    host_ws = get_host_service().workspace()
+    return {**base, "hosts": host_ws}
+
+
+@app.get("/v1/intel/hosts")
+def intel_hosts() -> list[dict]:
+    from oriole_core.intel.hosts import get_host_service
+
+    svc = get_host_service()
+    return [svc.view(h) for h in svc.list()]
+
+
+@app.get("/v1/intel/hosts/{ip}")
+def intel_host_get(ip: str) -> dict:
+    from oriole_core.intel.hosts import get_host_service
+
+    svc = get_host_service()
+    host = svc.get(ip)
+    if not host:
+        raise HTTPException(status_code=404, detail="host_not_found")
+    return svc.view(host)
+
+
+@app.post("/v1/intel/hosts/{ip}/jev")
+def intel_host_jev(ip: str) -> dict:
+    from oriole_core.intel.hosts import get_host_service
+
+    host = get_host_service().run_jev(ip)
+    if not host:
+        raise HTTPException(status_code=404, detail="host_not_found")
+    return get_host_service().view(host)
+
+
+@app.post("/v1/intel/hosts/{ip}/sample")
+def intel_host_sample(ip: str) -> dict:
+    from oriole_core.intel.hosts import get_host_service
+
+    host = get_host_service().run_sample(ip)
+    if not host:
+        raise HTTPException(status_code=404, detail="host_not_found")
+    return get_host_service().view(host)
+
+
+@app.post("/v1/intel/hosts/{ip}/analyze")
+def intel_host_analyze(ip: str) -> dict:
+    from oriole_core.intel.hosts import get_host_service
+
+    host = get_host_service().run_analyze(ip)
+    if not host:
+        raise HTTPException(status_code=404, detail="host_not_found")
+    return get_host_service().view(host)
+
+
+@app.post("/v1/intel/hosts/{ip}/pipeline")
+def intel_host_pipeline(ip: str, force_llm: bool = Query(default=False)) -> dict:
+    from oriole_core.intel.hosts import get_host_service
+
+    host = get_host_service().run_pipeline(ip, force_llm=force_llm)
+    if not host:
+        raise HTTPException(status_code=404, detail="host_not_found")
+    return get_host_service().view(host)
+
+
+@app.post("/v1/intel/hosts/{ip}/review")
+def intel_host_review(ip: str, body: IntelReviewRequest) -> dict:
+    from oriole_core.intel.hosts import get_host_service
+
+    try:
+        host = get_host_service().review(ip, body.state, reason=body.reason)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not host:
+        raise HTTPException(status_code=404, detail="host_not_found")
+    return get_host_service().view(host)
+
+
+@app.post("/v1/intel/hosts/{ip}/classification")
+def intel_host_classification(ip: str, body: IntelClassificationRequest) -> dict:
+    from oriole_core.intel.hosts import get_host_service
+
+    try:
+        host = get_host_service().set_classification(ip, body.classification, reason=body.reason)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not host:
+        raise HTTPException(status_code=404, detail="host_not_found")
+    return get_host_service().view(host)
+
+
+@app.post("/v1/intel/hosts/{ip}/monitor")
+def intel_host_monitor(ip: str, paused: bool = Query(default=False)) -> dict:
+    from oriole_core.intel.hosts import get_host_service
+
+    try:
+        host = get_host_service().mark_monitored(ip, paused=paused)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not host:
+        raise HTTPException(status_code=404, detail="host_not_found")
+    return get_host_service().view(host)
+
+
+@app.post("/v1/intel/pipeline/run")
+def intel_pipeline_run(limit: int = Query(default=20)) -> dict:
+    from oriole_core.intel.hosts import get_host_service
+
+    return get_host_service().run_due_pipeline(limit=max(1, min(limit, 100)))
 
 
 @app.get("/v1/intel/candidates")
@@ -1827,6 +2169,12 @@ def intel_get(candidate_id: str) -> dict:
 @app.get("/v1/intel/discovery/sources")
 def discovery_sources() -> list[dict]:
     return get_discovery().list_sources()
+
+
+@app.get("/v1/intel/discovery/presets")
+def discovery_presets() -> dict:
+    """PivotTrace-aligned FOFA/Shodan query presets (aliases expand in search)."""
+    return get_discovery().list_presets()
 
 
 @app.post("/v1/intel/discovery/search")

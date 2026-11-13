@@ -26,6 +26,12 @@ async def _loop() -> None:
                 if due:
                     result = get_intel_monitor().run_once()
                     logger.info("intel_scheduler_ran", extra={"ran": result.get("ran")})
+            if settings.feature_on("intel_pipeline_scheduler"):
+                from oriole_core.intel.hosts import get_host_service
+
+                pipe = get_host_service().run_due_pipeline(limit=10)
+                if pipe.get("ran"):
+                    logger.info("intel_pipeline_ran", extra={"ran": pipe.get("ran")})
         except Exception:  # noqa: BLE001
             logger.exception("intel_scheduler_tick_failed")
         try:

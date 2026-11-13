@@ -8,11 +8,13 @@ from uuid import uuid4
 
 from oriole_core.intel.classify import (
     CLASSIFICATIONS,
+    classification_label,
     canonical_classification,
     default_monitor_interval,
     derive_classification,
 )
 from oriole_core.intel.rules import RULE_BANK_VERSION, match_asset
+from oriole_core.intel.sources_util import format_source_field, merge_source_tags, source_labels
 from oriole_core.persist import get_db
 from oriole_core.settings import get_settings
 from oriole_core.store import utc_now
@@ -24,6 +26,7 @@ class IntelCandidate:
     url: str
     title: str = ""
     source: str = "manual"
+    sources: list[str] = field(default_factory=list)
     status: str = "nominated"
     listing_text: str = ""
     paths: list[str] = field(default_factory=list)
@@ -54,11 +57,17 @@ class IntelService:
     def reload(self) -> None:
         self._items = {}
         for row in get_db().load_intel():
+            evidence = row.get("evidence") or {}
+            sources = merge_source_tags(
+                (evidence or {}).get("sources"),
+                row.get("source") or "manual",
+            )
             cleaned = {
                 "id": row["id"],
                 "url": row.get("url") or "",
                 "title": row.get("title") or "",
-                "source": row.get("source") or "manual",
+                "source": format_source_field(sources),
+                "sources": sources,
                 "status": row.get("status") or "nominated",
                 "listing_text": row.get("listing_text") or "",
                 "paths": row.get("paths") or [],
@@ -74,22 +83,36 @@ class IntelService:
                 "review_reason": row.get("review_reason") or "",
                 "excluded_at": row.get("excluded_at") or "",
                 "classification_source": row.get("classification_source") or "",
-                "evidence": row.get("evidence") or {},
+                "evidence": evidence,
             }
             self._items[cleaned["id"]] = IntelCandidate(**cleaned)
 
     def _save(self, item: IntelCandidate) -> None:
-        get_db().upsert_intel(asdict(item))
+        item.sources = merge_source_tags(
+            item.sources,
+            item.source,
+            (item.evidence or {}).get("sources"),
+        )
+        item.source = format_source_field(item.sources)
+        evidence = dict(item.evidence or {})
+        evidence["sources"] = item.sources
+        item.evidence = evidence
+        payload = asdict(item)
+        payload.pop("sources", None)
+        get_db().upsert_intel(payload)
 
     def _apply_model_classification(self, item: IntelCandidate, *, coverage_complete: bool = False) -> None:
         if item.classification_source == "human":
             return
+        threat_meta = (item.evidence or {}).get("threat_intel") or {}
         derived = derive_classification(
             fingerprint=item.fingerprint,
             listing_text=item.listing_text,
             paths=item.paths,
             title=item.title,
             coverage_complete=coverage_complete,
+            sources=item.sources or merge_source_tags(item.source),
+            threat_meta=threat_meta if isinstance(threat_meta, dict) else {},
         )
         item.classification = derived["classification"] or "unclassified"
         item.classification_source = "model"
@@ -102,50 +125,75 @@ class IntelService:
         source: str = "manual",
         listing_text: str = "",
         paths: list[str] | None = None,
+        sources: list[str] | None = None,
+        threat_intel: dict[str, Any] | None = None,
     ) -> IntelCandidate:
         now = utc_now()
         key = _norm_url(url)
+        incoming = merge_source_tags(sources, source)
         existing = next((i for i in self._items.values() if _norm_url(i.url) == key), None)
         if existing:
             if title:
                 existing.title = title
-            if source and existing.source == "manual":
-                existing.source = source
-            elif source and source != existing.source:
-                existing.source = f"{existing.source}+{source}" if source not in existing.source else existing.source
+            existing.sources = merge_source_tags(existing.sources, existing.source, incoming)
+            existing.source = format_source_field(existing.sources)
             if listing_text:
                 existing.listing_text = listing_text
             if paths is not None:
                 existing.paths = paths
+            if threat_intel:
+                prev = dict((existing.evidence or {}).get("threat_intel") or {})
+                tags = merge_source_tags(prev.get("tags"), threat_intel.get("tags"))
+                merged_ti = {**prev, **threat_intel, "tags": tags}
+                existing.evidence = {**(existing.evidence or {}), "threat_intel": merged_ti}
             existing.fingerprint = match_asset(
                 existing.listing_text or existing.title,
                 title=existing.title,
                 paths=existing.paths,
             )
+            if (existing.evidence or {}).get("threat_intel"):
+                existing.fingerprint = {
+                    **existing.fingerprint,
+                    "threat_intel": existing.evidence.get("threat_intel"),
+                }
             if existing.fingerprint.get("hits") and existing.status != "excluded":
                 existing.status = "verified"
             self._apply_model_classification(existing)
             existing.updated_at = now
             self._save(existing)
+            self._link_host(existing)
             return existing
 
         item = IntelCandidate(
             id=str(uuid4()),
             url=url.strip(),
             title=title,
-            source=source,
+            source=format_source_field(incoming or ["manual"]),
+            sources=incoming or ["manual"],
             listing_text=listing_text,
             paths=paths or [],
             created_at=now,
             updated_at=now,
+            evidence={"threat_intel": threat_intel} if threat_intel else {},
         )
         item.fingerprint = match_asset(listing_text or title, title=title, paths=item.paths)
-        if item.fingerprint.get("hits"):
+        if threat_intel:
+            item.fingerprint = {**item.fingerprint, "threat_intel": threat_intel}
+        if item.fingerprint.get("hits") or threat_intel:
             item.status = "verified"
         self._apply_model_classification(item)
         self._items[item.id] = item
         self._save(item)
+        self._link_host(item)
         return item
+
+    def _link_host(self, item: IntelCandidate) -> None:
+        try:
+            from oriole_core.intel.hosts import get_host_service
+
+            get_host_service().link_candidate(item)
+        except Exception:  # noqa: BLE001 — host aggregation must not break nominate
+            pass
 
     def analyze(self, candidate_id: str) -> IntelCandidate | None:
         from oriole_core.intel.llm import analyze_with_llm, heuristic_analysis
@@ -301,6 +349,7 @@ class IntelService:
             item.last_recheck_at = utc_now()
         item.updated_at = utc_now()
         self._save(item)
+        self._link_host(item)
         return item
 
     def list(self, status: str | None = None) -> list[IntelCandidate]:
@@ -417,11 +466,14 @@ class IntelService:
             missing.append("尚未 LLM/启发式分析")
         if item.management_state == "pending" and item.classification in {"ai_security", "threat", "research", "ai"}:
             missing.append("建议纳入监控")
+        sources = merge_source_tags(item.sources, item.source, (item.evidence or {}).get("sources"))
         return {
             "id": item.id,
             "url": item.url,
             "title": item.title,
-            "source": item.source,
+            "source": format_source_field(sources),
+            "sources": sources,
+            "source_labels": source_labels(sources),
             "status": item.status,
             "paths": item.paths,
             "fingerprint": item.fingerprint,
@@ -433,6 +485,7 @@ class IntelService:
             "created_at": item.created_at,
             "updated_at": item.updated_at,
             "classification": item.classification,
+            "classification_label": classification_label(item.classification),
             "management_state": item.management_state,
             "review_reason": item.review_reason,
             "excluded_at": item.excluded_at,

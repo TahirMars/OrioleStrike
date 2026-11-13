@@ -54,6 +54,12 @@ class Settings(BaseSettings):
     censys_api_id: str = ""
     censys_api_secret: str = ""
     urlscan_api_key: str = ""
+    fofa_api_key: str = ""
+    shodan_api_key: str = ""
+    # abuse.ch Auth-Key (shared by ThreatFox / URLhaus); per-feed overrides optional.
+    abusech_auth_key: str = ""
+    threatfox_auth_key: str = ""
+    urlhaus_auth_key: str = ""
 
     # OpenDir / asset intel (management plane only)
     oriole_intel_verify: str = "on"
@@ -65,6 +71,16 @@ class Settings(BaseSettings):
     intel_monitor_interval_seconds: int = 3600
     intel_monitor_threat_interval_seconds: int = 900
     intel_scheduler_tick_seconds: int = 60
+    # JEV (TypeSafe System One) + host pipeline
+    typesafe_api_key: str = ""
+    jev_api_key: str = ""
+    jev_model: str = "jev-latest"
+    jev_base_url: str = "https://api.typesafe.ai/v1/systemone"
+    intel_jev_llm_threshold: float = 0.65
+    intel_llm_host_daily_quota: int = 50
+    intel_sample_max_files: int = 8
+    intel_sample_max_bytes: int = 32768
+    intel_pipeline_scheduler: str = "on"
 
     def feature_on(self, name: str) -> bool:
         value = str(getattr(self, name)).lower()

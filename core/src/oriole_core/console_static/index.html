@@ -19,7 +19,7 @@
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <style>
     :root, html[data-theme="dark"] {
       color-scheme: dark;
@@ -41,8 +41,9 @@
       --side: 16.5rem;
       --header: 3rem;
       --radius: 0.625rem;
-      --font: "Outfit", system-ui, sans-serif;
-      --mono: "IBM Plex Mono", ui-monospace, monospace;
+      /* Single UI face for CJK + Latin + digits; mono only for code/JSON. */
+      --font: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      --mono: "IBM Plex Mono", "Noto Sans SC", ui-monospace, monospace;
     }
     html[data-theme="light"] {
       color-scheme: light;
@@ -67,11 +68,23 @@
       margin: 0;
       min-height: 100vh;
       color: var(--ink);
-      font: 14px/1.45 var(--font);
+      font: 14px/1.5 var(--font);
+      font-variant-numeric: tabular-nums;
       background: var(--bg);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
     }
-    button, input, select { font: inherit; color: inherit; }
-    code, .mono { font-family: var(--mono); font-size: 12px; }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    /* IDs / times / IPs stay on the same UI face as Chinese labels. */
+    .mono {
+      font-family: var(--font);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.01em;
+    }
+    code, pre, .loot-pre, .tech-details pre, details.raw pre {
+      font-family: var(--mono);
+    }
+    code { font-size: 0.92em; }
     .muted { color: var(--muted); }
     .err { color: var(--bad); }
 
@@ -246,7 +259,7 @@
       border: 1px solid var(--line);
       border-radius: 6px;
       padding: 0.15rem 0.45rem;
-      font: 500 0.7rem var(--mono);
+      font: 500 0.7rem var(--font);
       color: var(--muted);
       background: var(--elevated);
     }
@@ -262,6 +275,64 @@
       overflow: auto;
     }
     .page.active { display: flex; }
+    .view-tabs {
+      display: inline-flex;
+      gap: 0.25rem;
+      padding: 0.2rem;
+      border-radius: 10px;
+      background: var(--elevated);
+      box-shadow: 0 0 0 1px var(--ring);
+      width: fit-content;
+      max-width: 100%;
+    }
+    .view-tab {
+      border: 0;
+      border-radius: 8px;
+      padding: 0.45rem 0.85rem;
+      background: transparent;
+      color: var(--muted);
+      font: 600 0.8rem/1.2 var(--font);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .view-tab:hover { color: var(--ink); background: var(--hover); }
+    .view-tab.active {
+      color: var(--ink);
+      background: var(--surface);
+      box-shadow: 0 0 0 1px var(--line);
+    }
+    .activity-pane[hidden] { display: none !important; }
+    .pager {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+      margin-left: auto;
+      font-size: 0.72rem;
+      color: var(--muted);
+    }
+    .pager .pager-btn {
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: var(--elevated);
+      color: var(--ink);
+      padding: 0.28rem 0.55rem;
+      font: 600 0.72rem/1 var(--font);
+      cursor: pointer;
+    }
+    .pager .pager-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .pager .pager-btn:not(:disabled):hover { background: var(--hover); }
+    .pager select {
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: var(--bg);
+      color: var(--ink);
+      padding: 0.25rem 0.4rem;
+      font: 500 0.72rem/1.2 var(--font);
+    }
     .page-head {
       display: flex;
       align-items: flex-start;
@@ -336,7 +407,7 @@
     }
     .kv-row .k { color: var(--muted); font-size: 0.75rem; padding-top: 0.1rem; }
     .kv-row .v { word-break: break-word; }
-    .kv-row .v.mono { font-family: var(--mono); font-size: 0.78rem; }
+    .kv-row .v.mono { font-family: var(--font); font-size: 0.82rem; }
     .section-title {
       margin: 0 0 0.55rem;
       font-size: 0.8rem;
@@ -420,7 +491,7 @@
       width: 1.15rem; height: 1.15rem;
       border-radius: 50%;
       display: grid; place-items: center;
-      font: 700 0.65rem var(--mono);
+      font: 700 0.65rem var(--font);
       background: color-mix(in srgb, var(--muted) 22%, transparent);
       color: var(--ink);
     }
@@ -476,7 +547,7 @@
       background: color-mix(in srgb, var(--elevated) 70%, transparent);
       color: var(--ink);
       cursor: pointer;
-      font: 700 0.85rem/1 var(--mono);
+      font: 700 0.85rem/1 var(--font);
       padding: 0;
       vertical-align: middle;
     }
@@ -499,6 +570,22 @@
       border: 1px solid var(--line);
       border-radius: 8px;
     }
+    dialog.drawer.wide .loot-pre,
+    .loot-pre.tall {
+      max-height: min(52vh, 560px);
+    }
+    .packet-block {
+      margin: 0 0 0.85rem;
+    }
+    .packet-block .section-title {
+      margin-top: 0.35rem;
+    }
+    .packet-hint {
+      margin: 0 1rem 0.65rem;
+      font-size: 0.72rem;
+      color: var(--muted);
+      line-height: 1.45;
+    }
     .date-filter {
       display: inline-flex;
       align-items: center;
@@ -513,7 +600,7 @@
       background: var(--bg);
       color: var(--ink);
       padding: 0.4rem 0.5rem;
-      font: 500 0.75rem/1.2 var(--mono);
+      font: 500 0.75rem/1.2 var(--font);
       min-height: 0;
     }
 
@@ -530,7 +617,7 @@
       padding: 0.85rem 1rem;
     }
     .kpi .k { font-size: 0.68rem; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
-    .kpi .v { margin-top: 0.3rem; font: 650 1.45rem/1.1 var(--mono); font-variant-numeric: tabular-nums; }
+    .kpi .v { margin-top: 0.3rem; font: 650 1.45rem/1.1 var(--font); font-variant-numeric: tabular-nums; }
 
     .panel {
       background: var(--surface);
@@ -604,7 +691,7 @@
       background: color-mix(in srgb, var(--accent-2) 10%, transparent);
     }
     .filter .count {
-      font: 500 0.65rem var(--mono);
+      font: 500 0.65rem var(--font);
       opacity: 0.85;
     }
 
@@ -689,7 +776,7 @@
     }
     .event-title { font-size: 0.85rem; font-weight: 600; }
     .event-desc { margin: 0.15rem 0 0; font-size: 0.75rem; color: var(--muted); }
-    .event-time { margin-left: auto; font: 500 0.65rem var(--mono); color: var(--muted); white-space: nowrap; }
+    .event-time { margin-left: auto; font: 500 0.65rem var(--font); color: var(--muted); white-space: nowrap; }
 
     details.raw {
       margin-top: 0.85rem;
@@ -735,7 +822,12 @@
     }
     .drawer-head h3 { margin: 0; font-size: 0.95rem; font-weight: 650; word-break: break-all; }
     .drawer-body { padding: 1rem; overflow: auto; max-height: calc(100vh - 5rem); }
-    dialog.drawer.wide { width: min(720px, 100vw); }
+    dialog.drawer.wide { width: min(760px, 96vw); }
+    dialog.drawer.packet { width: min(960px, 98vw); }
+    @media (max-width: 720px) {
+      dialog.drawer.wide,
+      dialog.drawer.packet { width: 100vw; }
+    }
     .drawer-body.with-actions { max-height: calc(100vh - 9rem); }
     .drawer-actions {
       display: flex; flex-wrap: wrap; gap: 0.4rem;
@@ -788,7 +880,7 @@
       padding: 0.75rem 0.9rem;
     }
     .intel-metrics .k { font-size: 0.68rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-    .intel-metrics .v { margin-top: 0.25rem; font: 650 1.25rem/1.1 var(--mono); }
+    .intel-metrics .v { margin-top: 0.25rem; font: 650 1.25rem/1.1 var(--font); font-variant-numeric: tabular-nums; }
     .intel-evidence {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -827,7 +919,7 @@
       box-shadow: 0 0 0 1px var(--ring);
     }
     .stat-grid .k { font-size: 0.65rem; color: var(--muted); }
-    .stat-grid .v { margin-top: 0.2rem; font: 600 0.85rem var(--mono); }
+    .stat-grid .v { margin-top: 0.2rem; font: 600 0.85rem var(--font); font-variant-numeric: tabular-nums; }
 
     @media (max-width: 860px) {
       .shell { flex-direction: column; }
@@ -863,8 +955,7 @@
         <div class="nav-group">
           <div class="nav-label">日常运营</div>
           <button type="button" class="active" data-panel="overview" title="总览"><span class="dot"></span><span class="nav-text"><span class="nav-title">总览</span><span class="nav-hint">看指标，跳到常用页</span></span></button>
-          <button type="button" data-panel="sessions" title="会话"><span class="dot"></span><span class="nav-text"><span class="nav-title">会话</span><span class="nav-hint">谁来过 · 研判 · 时间线</span></span></button>
-          <button type="button" data-panel="events" title="事件"><span class="dot"></span><span class="nav-text"><span class="nav-title">事件</span><span class="nav-hint">时间线 · IP · 可删除</span></span></button>
+          <button type="button" data-panel="activity" title="访问记录"><span class="dot"></span><span class="nav-text"><span class="nav-title">访问记录</span><span class="nav-hint">谁来过 · 做了什么</span></span></button>
           <button type="button" data-panel="intel" title="开放目录"><span class="dot"></span><span class="nav-text"><span class="nav-title">开放目录</span><span class="nav-hint">外网候选与监控告警</span></span></button>
           <button type="button" data-panel="approvals" title="高危反制审批"><span class="dot"></span><span class="nav-text"><span class="nav-title">高危反制审批</span><span class="nav-hint">按 IP 批准后执行</span></span></button>
           <button type="button" data-panel="loot" title="反制战果"><span class="dot"></span><span class="nav-text"><span class="nav-title">反制战果</span><span class="nav-hint">密钥 · 库权限 · 可展开查看</span></span></button>
@@ -911,22 +1002,27 @@
         </div>
       </section>
 
-      <section class="page" id="page-sessions">
+      <section class="page" id="page-activity">
         <div class="page-head">
           <div>
-            <h1>会话</h1>
-            <p class="desc">默认按来源 IP 聚合 · 按日期筛选 · 可删除</p>
+            <h1>访问记录</h1>
+            <p class="desc">谁来过（会话）· 做了什么（事件）· 同一关系两种看法</p>
           </div>
-          <div class="actions">
+          <div class="actions" id="activityActions">
             <button type="button" class="ghost" id="sessionAggToggle" onclick="toggleSessionAgg()">全部会话</button>
-            <button type="button" class="ghost" onclick="deleteFilteredSessions()">删除当前筛选</button>
-            <button type="button" class="ghost" onclick="loadSessions()">刷新</button>
+            <button type="button" class="ghost" data-act-view="sessions" onclick="deleteFilteredSessions()">删除本页会话</button>
+            <button type="button" class="ghost" data-act-view="events" hidden onclick="deleteFilteredEvents()">删除本页事件</button>
+            <button type="button" class="ghost" onclick="refreshActivity()">刷新</button>
           </div>
         </div>
-        <div class="guide"><span class="guide-mark">目的</span><div><strong>看谁在摸系统。</strong>默认按 IP 收拢；点组展开看子会话。任意会话都可申请高危反制（未判定敌意时会二次提醒）。</div></div>
-        <div class="panel">
+        <div class="guide"><span class="guide-mark">关系</span><div><strong>一个会话挂多条事件。</strong>「按来源」看谁来过并打开会话时间线；「按时间」扫全站动作流水，点会话 ID 仍回到同一对象。</div></div>
+        <div class="view-tabs" role="tablist" aria-label="访问记录视图">
+          <button type="button" class="view-tab active" role="tab" aria-selected="true" data-activity-view="sessions" onclick="setActivityView('sessions')">按来源 · 会话</button>
+          <button type="button" class="view-tab" role="tab" aria-selected="false" data-activity-view="events" onclick="setActivityView('events')">按时间 · 事件</button>
+        </div>
+        <div class="panel activity-pane" id="activityPaneSessions">
           <div class="toolbar">
-            <label class="search"><input id="sessionSearch" type="search" placeholder="搜索 IP、会话 ID、入口、角色…" /></label>
+            <label class="search"><input id="sessionSearch" type="search" placeholder="模糊搜索 IP、会话 ID、入口、角色…" /></label>
             <label class="date-filter">自 <input id="sessionSince" type="date" /></label>
             <label class="date-filter">至 <input id="sessionUntil" type="date" /></label>
             <button type="button" class="ghost" onclick="clearSessionDateFilter()">清除日期</button>
@@ -937,26 +1033,13 @@
           <div class="strip">
             <span id="sessionCount">0 条</span>
             <span class="div"></span>
-            <span>点组展开 · 点子会话打开详情</span>
+            <span>点组展开 · 点子会话打开详情与事件时间线</span>
+            <div class="pager" id="sessionPager"></div>
           </div>
         </div>
-      </section>
-
-      <section class="page" id="page-events">
-        <div class="page-head">
-          <div>
-            <h1>事件</h1>
-            <p class="desc">全量时间线 · 显示日期与 IP · 可按日过滤与删除</p>
-          </div>
-          <div class="actions">
-            <button type="button" class="ghost" onclick="deleteFilteredEvents()">删除当前筛选</button>
-            <button type="button" class="ghost" onclick="loadEvents()">刷新</button>
-          </div>
-        </div>
-        <div class="guide"><span class="guide-mark">目的</span><div><strong>按时间扫事件。</strong>可按日期与关键词收窄；删除事件不会删会话；删会话会级联清掉其事件。</div></div>
-        <div class="panel">
+        <div class="panel activity-pane" id="activityPaneEvents" hidden>
           <div class="toolbar">
-            <label class="search"><input id="eventSearch" type="search" placeholder="搜索 IP、会话、类型、摘要…" /></label>
+            <label class="search"><input id="eventSearch" type="search" placeholder="模糊搜索 IP、会话、类型、摘要…" /></label>
             <label class="date-filter">自 <input id="eventSince" type="date" /></label>
             <label class="date-filter">至 <input id="eventUntil" type="date" /></label>
             <button type="button" class="ghost" onclick="clearEventDateFilter()">清除日期</button>
@@ -966,7 +1049,8 @@
           <div class="strip">
             <span id="eventCount">0 条</span>
             <span class="div"></span>
-            <span>点会话 ID 可打开详情</span>
+            <span>点会话 ID 打开该会话 · 点内容查看操作数据包</span>
+            <div class="pager" id="eventPager"></div>
           </div>
         </div>
       </section>
@@ -980,34 +1064,35 @@
           <div class="actions">
             <button type="button" class="ghost" onclick="openAddTarget()">添加目标</button>
             <button type="button" class="btn" onclick="openDiscovery()">发现</button>
+            <button type="button" class="ghost" onclick="runIntelPipeline()">跑主机流水线</button>
             <button type="button" class="ghost" onclick="runMonitor()">检查到期目标</button>
             <button type="button" class="ghost" onclick="loadIntelPage()">刷新</button>
           </div>
         </div>
-        <div class="guide"><span class="guide-mark">目的</span><div><strong>管外部情报，不是管会话。</strong>「标记有用」不会自动监控；排除需填写依据；「抓取目录」会在管理面拉取公开目录列表。</div></div>
+        <div class="guide"><span class="guide-mark">目的</span><div><strong>按 IP 聚合外部开放目录。</strong>JEV 先分类打分，重点主机才采样文本送 LLM；人审挂在主机卡，排除需填写依据。</div></div>
         <div class="workflow" aria-label="推荐流程">
-          <span class="step"><span class="n">1</span>添加或发现</span>
+          <span class="step"><span class="n">1</span>发现 / 聚合 IP</span>
           <span class="arrow">→</span>
-          <span class="step"><span class="n">2</span>抓取目录并分析</span>
+          <span class="step"><span class="n">2</span>JEV 闸门</span>
           <span class="arrow">→</span>
-          <span class="step"><span class="n">3</span>标记有用 / 开始监控</span>
+          <span class="step"><span class="n">3</span>采样+LLM / 人审</span>
         </div>
         <div class="intel-metrics" aria-label="目录概览">
-          <article><div class="k">待研判</div><div class="v" id="intelStatPending">—</div></article>
-          <article><div class="k">监控中</div><div class="v" id="intelStatMonitor">—</div></article>
+          <article><div class="k">主机数</div><div class="v" id="intelStatHosts">—</div></article>
+          <article><div class="k">待 LLM</div><div class="v" id="intelStatPendingLlm">—</div></article>
+          <article><div class="k">待人审</div><div class="v" id="intelStatPending">—</div></article>
           <article><div class="k">告警</div><div class="v" id="intelStatAlerts">—</div></article>
-          <article><div class="k">今日抓取</div><div class="v" id="intelStatVerify">—</div></article>
         </div>
         <div class="panel">
           <div class="panel-head">
             <div>
-              <h2>有效目录</h2>
-              <div class="meta" id="intelResultNote">分面 · 分类 / 管理态</div>
+              <h2>主机（按 IP）</h2>
+              <div class="meta" id="intelResultNote">JEV · LLM · 人审</div>
             </div>
             <span class="meta mono" id="intelTotal">0</span>
           </div>
           <div class="toolbar">
-            <label class="search"><input id="intelSearch" type="search" placeholder="搜索 URL、来源、指纹、摘要…" /></label>
+            <label class="search"><input id="intelSearch" type="search" placeholder="搜索 IP、主机名、来源、分类…" /></label>
           </div>
           <div class="filters" id="intelFilters" aria-label="分类与管理态"></div>
           <div class="table-wrap" id="intelTable"></div>
@@ -1046,8 +1131,18 @@
         </div>
         <div class="guide"><span class="guide-mark">流程</span><div><strong>按 IP 申请 → 批准 → 开始执行。</strong>手法参考 AgentTrap：用状态化欺骗反馈把「提交 API key / 库权限」包装成解锁诱饵路径的参数；同一 IP 只审一次。战果请到「反制战果」页查看。</div></div>
         <div class="panel">
+          <div class="toolbar">
+            <label class="search"><input id="approvalSearch" type="search" placeholder="模糊搜索 IP、会话、路径、原因…" /></label>
+            <span class="muted" style="font-size:0.72rem" id="approvalFilterNote">全部审批</span>
+          </div>
           <div class="filters" id="approvalFilters" aria-label="审批状态"></div>
           <div class="table-wrap" id="approvalsTable"></div>
+          <div class="strip">
+            <span id="approvalCount">0 条</span>
+            <span class="div"></span>
+            <span>模糊搜索 · 分页浏览</span>
+            <div class="pager" id="approvalPager"></div>
+          </div>
         </div>
       </section>
 
@@ -1071,7 +1166,7 @@
         </div>
         <div class="panel">
           <div class="toolbar">
-            <label class="search"><input id="lootSearch" type="search" placeholder="搜索 IP、会话、摘要…" /></label>
+            <label class="search"><input id="lootSearch" type="search" placeholder="模糊搜索 IP、会话、摘要…" /></label>
             <span class="muted" style="font-size:0.72rem" id="lootFilterNote">全部战果</span>
           </div>
           <div class="table-wrap" id="l4LootTable"></div>
@@ -1079,6 +1174,7 @@
             <span id="l4LootMeta">0 条</span>
             <span class="div"></span>
             <span>点「查看」打开权限情报原文</span>
+            <div class="pager" id="lootPager"></div>
           </div>
         </div>
       </section>
@@ -1178,7 +1274,7 @@
     <div class="t-tech" id="toastTech" hidden></div>
   </div>
 
-  <dialog class="drawer" id="lootDrawer">
+  <dialog class="drawer wide" id="lootDrawer">
     <div class="drawer-head">
       <div>
         <div class="muted" style="font-size:0.7rem;margin-bottom:0.25rem">反制战果</div>
@@ -1259,8 +1355,19 @@
   <dialog class="modal" id="intelDiscoverModal">
     <div class="modal-head"><h3>发现开放目录</h3></div>
     <div class="modal-body">
+      <label for="intelDiscoverPreset">检索策略（PivotTrace）</label>
+      <select id="intelDiscoverPreset" style="width:100%;min-height:2.2rem;margin-bottom:0.55rem" onchange="applyDiscoverPreset()">
+        <option value="opendir">目录基线 · opendir</option>
+        <option value="ai-security">推荐① · AI交集（指令+操作）</option>
+        <option value="ai-io">推荐② · AI交集（输入+产物）</option>
+        <option value="ai-workspace">推荐④ · AI工作区 CLI</option>
+        <option value="ai-editors">补充 · AI 编辑器</option>
+        <option value="simplehttp">临时 SimpleHTTP</option>
+        <option value="">自定义 / 原始查询</option>
+      </select>
       <label for="intelDiscoverQuery">查询</label>
-      <input id="intelDiscoverQuery" type="text" value="opendir" style="min-height:0;margin-bottom:0.75rem" />
+      <input id="intelDiscoverQuery" type="text" value="opendir" style="min-height:0;margin-bottom:0.35rem" />
+      <div class="muted" style="font-size:0.72rem;margin-bottom:0.55rem">可填别名（opendir / ai-security…）或 FOFA/Shodan 原始表达式；无密钥源会显示「未配置」。</div>
       <div class="muted" style="font-size:0.72rem;margin-bottom:0.35rem">数据源</div>
       <div class="source-checks" id="intelSourceChecks"></div>
       <p class="err" id="intelDiscoverError" style="display:none;margin:0.5rem 0 0;font-size:0.75rem"></p>
@@ -1284,21 +1391,28 @@
     let sessionAggByIp = true;
     let sessionGroupOpen = new Set();
     let sessionListCache = [];
+    let sessionPage = { limit: 50, offset: 0, total: 0, counts: { all: 0 } };
     let eventsCache = [];
     let eventListCache = [];
+    let eventPage = { limit: 50, offset: 0, total: 0 };
+    let activityView = "sessions"; // sessions | events
+    let approvalsCache = [];
+    let approvalPage = { limit: 50, offset: 0, total: 0, counts: { all: 0, pending: 0, approved: 0, denied: 0 } };
+    let lootPage = { limit: 50, offset: 0, total: 0 };
     let intelCache = [];
+    let intelHostsCache = [];
     let intelFilter = "all";
     let intelWorkspace = null;
     let intelCurrentId = null;
+    let intelCurrentHostIp = null;
     let intelSources = [];
-    let approvalsCache = [];
     let approvalFilter = "all";
     let lootCache = [];
     const INTEL_CLASS_LABELS = {
-      ai_security: "高 · AI＋安全",
-      threat: "中 · 威胁",
+      ai_security: "AI威胁",
+      threat: "其他威胁",
       research: "安全研究",
-      ai: "AI",
+      ai: "AI工作区",
       useful: "其他资料",
       irrelevant: "无关",
       unclassified: "尚未分类",
@@ -1320,8 +1434,7 @@
 
     const pageLoaders = {
       overview: () => loadOverview(),
-      sessions: () => loadSessions(),
-      events: () => loadEvents(),
+      activity: () => refreshActivity(),
       intel: () => loadIntelPage(),
       approvals: () => loadApprovals(),
       loot: () => loadL4Loot(),
@@ -1336,13 +1449,38 @@
       if (!btn) return;
       showPanel(btn.dataset.panel);
     });
-    document.getElementById("sessionSearch").addEventListener("input", () => renderSessions());
-    document.getElementById("sessionSince").addEventListener("change", () => loadSessions().catch(showTopError));
-    document.getElementById("sessionUntil").addEventListener("change", () => loadSessions().catch(showTopError));
-    document.getElementById("eventSearch").addEventListener("input", () => renderEvents());
-    document.getElementById("eventSince").addEventListener("change", () => loadEvents().catch(showTopError));
-    document.getElementById("eventUntil").addEventListener("change", () => loadEvents().catch(showTopError));
-    document.getElementById("lootSearch").addEventListener("input", () => renderL4Loot());
+    document.getElementById("sessionSearch").addEventListener("input", () => {
+      sessionPage.offset = 0;
+      debounceSearch("sessions", () => loadSessions().catch(showTopError));
+    });
+    document.getElementById("sessionSince").addEventListener("change", () => {
+      sessionPage.offset = 0;
+      loadSessions().catch(showTopError);
+    });
+    document.getElementById("sessionUntil").addEventListener("change", () => {
+      sessionPage.offset = 0;
+      loadSessions().catch(showTopError);
+    });
+    document.getElementById("eventSearch").addEventListener("input", () => {
+      eventPage.offset = 0;
+      debounceSearch("events", () => loadEvents().catch(showTopError));
+    });
+    document.getElementById("eventSince").addEventListener("change", () => {
+      eventPage.offset = 0;
+      loadEvents().catch(showTopError);
+    });
+    document.getElementById("eventUntil").addEventListener("change", () => {
+      eventPage.offset = 0;
+      loadEvents().catch(showTopError);
+    });
+    document.getElementById("approvalSearch").addEventListener("input", () => {
+      approvalPage.offset = 0;
+      debounceSearch("approvals", () => loadApprovals().catch(showTopError));
+    });
+    document.getElementById("lootSearch").addEventListener("input", () => {
+      lootPage.offset = 0;
+      debounceSearch("loot", () => loadL4Loot().catch(showTopError));
+    });
     document.getElementById("intelSearch").addEventListener("input", () => renderIntel());
     document.getElementById("autoRefreshToggle").addEventListener("change", (e) => {
       setAutoRefresh(Boolean(e.target.checked));
@@ -1425,12 +1563,116 @@
     }
 
     function showPanel(id) {
+      if (id === "sessions" || id === "events") {
+        activityView = id === "events" ? "events" : "sessions";
+        id = "activity";
+      }
       currentPanel = id;
       document.querySelectorAll(".nav button").forEach((b) => b.classList.toggle("active", b.dataset.panel === id));
       document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === "page-" + id));
+      if (id === "activity") syncActivityViewUi();
       const loader = pageLoaders[id];
       if (loader) loader().catch(showTopError);
       syncAutoRefreshNote();
+    }
+
+    function syncActivityViewUi() {
+      const isEvents = activityView === "events";
+      document.querySelectorAll("[data-activity-view]").forEach((btn) => {
+        const on = btn.dataset.activityView === activityView;
+        btn.classList.toggle("active", on);
+        btn.setAttribute("aria-selected", on ? "true" : "false");
+      });
+      const paneS = document.getElementById("activityPaneSessions");
+      const paneE = document.getElementById("activityPaneEvents");
+      if (paneS) paneS.hidden = isEvents;
+      if (paneE) paneE.hidden = !isEvents;
+      const agg = document.getElementById("sessionAggToggle");
+      if (agg) agg.hidden = isEvents;
+      document.querySelectorAll("#activityActions [data-act-view]").forEach((btn) => {
+        btn.hidden = btn.dataset.actView !== activityView;
+      });
+      const desc = document.querySelector("#page-activity .page-head .desc");
+      if (desc) {
+        desc.textContent = isEvents
+          ? "按时间扫全站动作 · 点会话回到对象 · 可删事件"
+          : "按来源看谁来过 · 点开会话看事件时间线 · 可删会话";
+      }
+    }
+
+    function setActivityView(view) {
+      activityView = view === "events" ? "events" : "sessions";
+      syncActivityViewUi();
+      refreshActivity().catch(showTopError);
+    }
+
+    function refreshActivity() {
+      syncActivityViewUi();
+      return activityView === "events" ? loadEvents() : loadSessions();
+    }
+
+    const _searchTimers = {};
+    function debounceSearch(key, fn, waitMs) {
+      const wait = waitMs == null ? 280 : waitMs;
+      clearTimeout(_searchTimers[key]);
+      _searchTimers[key] = setTimeout(fn, wait);
+    }
+    function unwrapPage(data, fallbackLimit) {
+      if (Array.isArray(data)) {
+        return {
+          items: data,
+          total: data.length,
+          limit: fallbackLimit || data.length || 50,
+          offset: 0,
+          counts: null,
+        };
+      }
+      const items = Array.isArray(data && data.items) ? data.items : [];
+      return {
+        items,
+        total: Number((data && data.total) != null ? data.total : items.length) || 0,
+        limit: Number((data && data.limit) != null ? data.limit : (fallbackLimit || 50)) || 50,
+        offset: Number((data && data.offset) != null ? data.offset : 0) || 0,
+        counts: (data && data.counts) || null,
+        has_more: Boolean(data && data.has_more),
+      };
+    }
+    function renderPager(elId, pageState, onChange) {
+      const el = document.getElementById(elId);
+      if (!el) return;
+      const limit = pageState.limit || 50;
+      const total = pageState.total || 0;
+      const offset = pageState.offset || 0;
+      const page = Math.floor(offset / limit) + 1;
+      const pages = Math.max(1, Math.ceil(total / limit) || 1);
+      const from = total ? offset + 1 : 0;
+      const to = Math.min(offset + limit, total);
+      el.innerHTML = `
+        <span>${from}-${to} / ${total}</span>
+        <button type="button" class="pager-btn" data-pager="prev" ${page <= 1 ? "disabled" : ""}>上一页</button>
+        <span>${page} / ${pages}</span>
+        <button type="button" class="pager-btn" data-pager="next" ${page >= pages ? "disabled" : ""}>下一页</button>
+        <select data-pager="limit" title="每页条数">
+          ${[20, 50, 100, 200].map((n) => `<option value="${n}" ${n === limit ? "selected" : ""}>${n}/页</option>`).join("")}
+        </select>`;
+      el.onchange = (e) => {
+        const sel = e.target.closest("select[data-pager=limit]");
+        if (!sel) return;
+        pageState.limit = Number(sel.value) || 50;
+        pageState.offset = 0;
+        onChange();
+      };
+      el.onclick = (e) => {
+        const btn = e.target.closest("button[data-pager]");
+        if (!btn || btn.disabled) return;
+        if (btn.dataset.pager === "prev") {
+          pageState.offset = Math.max(0, offset - limit);
+          onChange();
+        } else if (btn.dataset.pager === "next") {
+          pageState.offset = offset + limit;
+          onChange();
+        }
+      };
     }
 
     function refreshCurrent() {
@@ -1619,6 +1861,40 @@
       if (obj == null || (typeof obj === "object" && !Object.keys(obj).length)) return "";
       return `<details class="tech-details"><summary>${esc(label || "技术详情")}</summary><pre>${esc(fmtPlain(obj))}</pre></details>`;
     }
+    function renderTextBlock(title, text, { tall } = {}) {
+      if (text == null || text === "") return "";
+      const body = typeof text === "string" ? text : fmtPlain(text);
+      if (!String(body).trim()) return "";
+      return `<div class="packet-block"><div class="section-title">${esc(title)}</div><pre class="loot-pre${tall ? " tall" : ""}">${esc(body)}</pre></div>`;
+    }
+    function wireSummaryRows(wire) {
+      if (!wire || typeof wire !== "object") return [];
+      return [
+        ["方法", wire.method || "—"],
+        ["路径", wire.path || "—", true],
+        ["查询", wire.query || "—", true],
+        ["Host", wire.host || "—", true],
+        ["协议", wire.proto || "—"],
+        ["远端", wire.remote_addr || "—", true],
+        ["体积", wire.body_bytes != null ? `${wire.body_bytes} B` : "—"],
+      ].filter((row) => row[1] !== "—" && row[1] !== "");
+    }
+    function mergeKvRows(groups) {
+      const seen = new Set();
+      const out = [];
+      (groups || []).forEach((rows) => {
+        (rows || []).forEach((row) => {
+          if (!row || !row.length) return;
+          const key = String(row[0] || "");
+          const val = row[1];
+          if (!key || val == null || val === "" || val === "—") return;
+          if (seen.has(key)) return;
+          seen.add(key);
+          out.push(row);
+        });
+      });
+      return out;
+    }
     function askConfirm({ title, body, okLabel }) {
       return new Promise((resolve) => {
         const modal = document.getElementById("confirmModal");
@@ -1755,7 +2031,7 @@
         ["事件总数", k.events ?? "—"],
       ]);
       document.getElementById("overviewQuick").innerHTML = [
-        ["sessions", "去看会话", "查看谁在访问边缘、研判角色与时间线"],
+        ["activity", "去看访问记录", "谁来过、做了什么，同一关系两种看法"],
         ["loot", "去看反制战果", "已回收的平台密钥与数据库权限"],
         ["approvals", "去审批高危反制", "按 IP 批准后才会武装"],
         ["intel", "去管开放目录", "候选资产、研判标记与监控告警"],
@@ -1773,15 +2049,27 @@
         document.getElementById("sessionSince"),
         document.getElementById("sessionUntil")
       );
+      const q = (document.getElementById("sessionSearch").value || "").trim();
       const qs = new URLSearchParams();
       if (since) qs.set("since", since);
       if (until) qs.set("until", until);
-      sessionsCache = await api("/v1/sessions" + (qs.toString() ? "?" + qs.toString() : ""));
+      if (q) qs.set("q", q);
+      if (sessionFilter && sessionFilter !== "all") qs.set("role", sessionFilter);
+      qs.set("limit", String(sessionPage.limit || 50));
+      qs.set("offset", String(sessionPage.offset || 0));
+      const raw = await api("/v1/sessions?" + qs.toString());
+      const page = unwrapPage(raw, sessionPage.limit);
+      sessionsCache = page.items;
+      sessionPage.total = page.total;
+      sessionPage.limit = page.limit;
+      sessionPage.offset = page.offset;
+      sessionPage.counts = page.counts || sessionPage.counts || { all: page.total };
       renderSessions();
     }
     function clearSessionDateFilter() {
       document.getElementById("sessionSince").value = "";
       document.getElementById("sessionUntil").value = "";
+      sessionPage.offset = 0;
       loadSessions();
     }
     function sessionActorIp(s) {
@@ -1801,25 +2089,8 @@
       renderSessions();
     }
     function filteredSessions() {
-      const q = (document.getElementById("sessionSearch").value || "").trim().toLowerCase();
-      const { since, until } = dateRangeBounds(
-        document.getElementById("sessionSince"),
-        document.getElementById("sessionUntil")
-      );
-      let list = sessionsCache.slice();
-      if (sessionFilter !== "all") list = list.filter((s) => ((s.classification || {}).role || "unknown") === sessionFilter);
-      list = list.filter((s) => inDateRange(s.created_at, since, until));
-      if (q) {
-        list = list.filter((s) => {
-          const role = (s.classification || {}).role || "";
-          const sprt = ((s.meta || {}).sprt || {}).decision || "";
-          const ip = sessionActorIp(s);
-          const blob = [s.session_id, s.ingress, humanRole(role), humanSprt(sprt), ip, fmtWhen(s.created_at)].join(" ").toLowerCase();
-          return blob.includes(q);
-        });
-      }
-      list.sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
-      return list;
+      // Server already applied q / role / date / page.
+      return sessionsCache.slice().sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
     }
     function bindSessionTableClicks(el) {
       el.querySelector("tbody").onclick = (e) => {
@@ -1880,35 +2151,40 @@
       </tr>`;
     }
     function renderSessions() {
-      const roles = {};
-      sessionsCache.forEach((s) => {
-        const role = ((s.classification || {}).role || "unknown");
-        roles[role] = (roles[role] || 0) + 1;
-      });
+      const counts = sessionPage.counts || { all: sessionPage.total || sessionsCache.length };
       const facets = [
-        ["all", "全部", sessionsCache.length],
-        ...Object.keys(roles).sort().map((r) => [r, humanRole(r), roles[r]]),
+        ["all", "全部", counts.all || 0],
+        ...Object.keys(counts)
+          .filter((r) => r !== "all")
+          .sort()
+          .map((r) => [r, humanRole(r), counts[r] || 0]),
       ];
       filterButtons(document.getElementById("sessionFilters"), facets, sessionFilter, (key) => {
         sessionFilter = key;
-        renderSessions();
+        sessionPage.offset = 0;
+        loadSessions().catch(showTopError);
       });
       const list = filteredSessions();
       sessionListCache = list;
       const aggBtn = document.getElementById("sessionAggToggle");
       if (aggBtn) aggBtn.textContent = sessionAggByIp ? "全部会话" : "按 IP 聚合";
-      document.getElementById("sessionFilterNote").textContent = sessionAggByIp
-        ? (sessionFilter === "all" ? "按 IP 聚合" : `按 IP · ${humanRole(sessionFilter)}`)
-        : (sessionFilter === "all" ? "全部会话" : `角色 · ${humanRole(sessionFilter)}`);
+      const q = (document.getElementById("sessionSearch").value || "").trim();
+      document.getElementById("sessionFilterNote").textContent = [
+        sessionAggByIp ? "按 IP 聚合" : "全部会话",
+        sessionFilter !== "all" ? humanRole(sessionFilter) : "",
+        q ? `搜索「${q}」` : "",
+      ].filter(Boolean).join(" · ");
       const el = document.getElementById("sessionsTable");
+      const total = sessionPage.total || 0;
+      renderPager("sessionPager", sessionPage, () => loadSessions().catch(showTopError));
       if (!list.length) {
-        document.getElementById("sessionCount").textContent = `0 / ${sessionsCache.length} 条`;
+        document.getElementById("sessionCount").textContent = `0 / ${total} 条`;
         el.innerHTML = emptyBox("暂无会话", "边缘尚无命中，或筛选条件过窄");
         return;
       }
 
       if (!sessionAggByIp) {
-        document.getElementById("sessionCount").textContent = `${list.length} / ${sessionsCache.length} 条`;
+        document.getElementById("sessionCount").textContent = `本页 ${list.length} · 共 ${total} 条`;
         el.innerHTML = `<table class="data"><thead><tr>
           <th>时间</th><th>IP</th><th>会话 / 入口</th><th>研判</th><th>敌意检验</th><th>操作</th>
         </tr></thead><tbody>` + list.map((s) => renderSessionRow(s, false)).join("") + `</tbody></table>`;
@@ -1928,7 +2204,7 @@
         return tb - ta;
       });
       document.getElementById("sessionCount").textContent =
-        `${groupRows.length} 组 · ${list.length} 会话 / ${sessionsCache.length}`;
+        `本页 ${groupRows.length} 组 · ${list.length} 会话 · 共 ${total} 条`;
 
       let html = `<table class="data"><thead><tr>
         <th>最近时间</th><th>IP</th><th>来源 / 会话</th><th>研判</th><th>敌意检验</th><th>操作</th>
@@ -2007,7 +2283,7 @@
         const drawer = document.getElementById("sessionDrawer");
         if (drawer.open && document.getElementById("drawerTitle").textContent === id) drawer.close();
         await loadSessions();
-        if (currentPanel === "events") await loadEvents();
+        if (currentPanel === "activity" && activityView === "events") await loadEvents();
       }
       return true;
     }
@@ -2034,7 +2310,7 @@
       const n = result.deleted_count != null ? result.deleted_count : members.length;
       showToast("已删除会话组", `${ip} · ${n} 个`);
       await loadSessions();
-      if (currentPanel === "events") await loadEvents();
+      if (currentPanel === "activity" && activityView === "events") await loadEvents();
     }
     async function deleteFilteredSessions() {
       const list = sessionListCache.slice();
@@ -2043,18 +2319,19 @@
         return;
       }
       const ok = await askConfirm({
-        title: "删除当前筛选会话？",
-        body: `将删除当前列表中的 ${list.length} 个会话及其事件。`,
-        okLabel: "全部删除",
+        title: "删除本页会话？",
+        body: `将删除本页列表中的 ${list.length} 个会话及其事件（不含其他页）。`,
+        okLabel: "删除本页",
       });
       if (!ok) return;
       const result = await deleteSessionsApi({
         sessionIds: list.map((s) => s.session_id),
       });
       const n = result.deleted_count != null ? result.deleted_count : list.length;
-      showToast("已批量删除会话", `${n} 个`);
+      showToast("已删除本页会话", `${n} 个`);
+      sessionPage.offset = 0;
       await loadSessions();
-      if (currentPanel === "events") await loadEvents();
+      if (currentPanel === "activity" && activityView === "events") await loadEvents();
     }
 
     async function loadEvents(opts) {
@@ -2063,11 +2340,20 @@
         document.getElementById("eventSince"),
         document.getElementById("eventUntil")
       );
+      const q = (document.getElementById("eventSearch").value || "").trim();
       const qs = new URLSearchParams();
       if (since) qs.set("since", since);
       if (until) qs.set("until", until);
+      if (q) qs.set("q", q);
+      qs.set("limit", String(eventPage.limit || 50));
+      qs.set("offset", String(eventPage.offset || 0));
       try {
-        eventsCache = await api("/v1/events" + (qs.toString() ? "?" + qs.toString() : ""));
+        const raw = await api("/v1/events?" + qs.toString());
+        const page = unwrapPage(raw, eventPage.limit);
+        eventsCache = page.items;
+        eventPage.total = page.total;
+        eventPage.limit = page.limit;
+        eventPage.offset = page.offset;
         renderEvents();
       } catch (e) {
         if (!quiet) throw e;
@@ -2076,38 +2362,25 @@
     function clearEventDateFilter() {
       document.getElementById("eventSince").value = "";
       document.getElementById("eventUntil").value = "";
+      eventPage.offset = 0;
       loadEvents();
     }
     function eventActorIp(ev) {
       return (ev.actor_ip || ((ev.features || {}).actor_ip) || ((ev.actor_hints || {}).ip) || "").toString().trim() || "—";
     }
     function filteredEvents() {
-      const q = (document.getElementById("eventSearch").value || "").trim().toLowerCase();
-      const { since, until } = dateRangeBounds(
-        document.getElementById("eventSince"),
-        document.getElementById("eventUntil")
-      );
-      let list = eventsCache.slice();
-      list = list.filter((ev) => inDateRange(ev.ts, since, until));
-      if (q) {
-        list = list.filter((ev) => {
-          const blob = [
-            ev.event_id, ev.session_id, ev.ingress, ev.type, humanEventType(ev.type),
-            ev.summary, eventActorIp(ev), fmtWhen(ev.ts),
-          ].join(" ").toLowerCase();
-          return blob.includes(q);
-        });
-      }
-      list.sort((a, b) => String(b.ts || "").localeCompare(String(a.ts || "")));
-      return list;
+      return eventsCache.slice().sort((a, b) => String(b.ts || "").localeCompare(String(a.ts || "")));
     }
     function renderEvents() {
       const list = filteredEvents();
       eventListCache = list;
+      const total = eventPage.total || 0;
+      const q = (document.getElementById("eventSearch").value || "").trim();
       const note = document.getElementById("eventFilterNote");
-      if (note) note.textContent = list.length === eventsCache.length ? "全部事件" : `已筛选 ${list.length} 条`;
+      if (note) note.textContent = q ? `搜索「${q}」· 共 ${total} 条` : `共 ${total} 条`;
       const el = document.getElementById("eventsTable");
-      document.getElementById("eventCount").textContent = `${list.length} / ${eventsCache.length} 条`;
+      document.getElementById("eventCount").textContent = `本页 ${list.length} · 共 ${total} 条`;
+      renderPager("eventPager", eventPage, () => loadEvents().catch(showTopError));
       if (!list.length) {
         el.innerHTML = emptyBox("暂无事件", "尚无上报，或筛选条件过窄");
         return;
@@ -2171,20 +2444,22 @@
         return;
       }
       const ok = await askConfirm({
-        title: "删除当前筛选事件？",
-        body: `将删除当前列表中的 ${list.length} 条事件，会话本身保留。`,
-        okLabel: "全部删除",
+        title: "删除本页事件？",
+        body: `将删除本页列表中的 ${list.length} 条事件，会话本身保留（不含其他页）。`,
+        okLabel: "删除本页",
       });
       if (!ok) return;
       for (const ev of list) {
         await deleteEvent(ev.event_id, { silent: true });
       }
-      showToast("已批量删除事件", `${list.length} 条`);
+      showToast("已删除本页事件", `${list.length} 条`);
+      eventPage.offset = 0;
       await loadEvents();
     }
 
     async function showSession(id) {
-      showPanel("sessions");
+      activityView = "sessions";
+      showPanel("activity");
       const drawer = document.getElementById("sessionDrawer");
       document.getElementById("drawerTitle").textContent = id;
       document.getElementById("drawerBody").innerHTML = `<div class="empty">加载中…</div>`;
@@ -2285,44 +2560,73 @@
       if (!eventId) return;
       const data = await api(`/v1/events/${encodeURIComponent(eventId)}/payload`);
       const drawer = document.getElementById("lootDrawer");
+      drawer.classList.add("packet");
       const label = drawer.querySelector(".drawer-head .muted");
       if (label) label.textContent = "完整操作数据包";
       document.getElementById("lootDrawerTitle").textContent = shortId(eventId);
-      const op = data.operation || {};
-      const pkt = data.operation_packet || {};
-      const detail = pkt.detail || {};
-      const feat = data.features || {};
+      const pkt = (data.operation_packet && typeof data.operation_packet === "object")
+        ? data.operation_packet
+        : {};
+      const detail = (pkt.detail && typeof pkt.detail === "object") ? pkt.detail : {};
+      const op = (data.operation && typeof data.operation === "object")
+        ? data.operation
+        : ((pkt.operation && typeof pkt.operation === "object") ? pkt.operation : {});
+      const feat = (data.features && typeof data.features === "object") ? data.features : {};
+      const wire = (detail.wire && typeof detail.wire === "object")
+        ? detail.wire
+        : ((op.wire && typeof op.wire === "object") ? op.wire : (feat.wire || null));
+      const highlightHtml = [
+        renderTextBlock("Shell 命令", detail.command, { tall: true }),
+        renderTextBlock("命令输出", detail.stdout, { tall: true }),
+        renderTextBlock("标准错误", detail.stderr),
+        renderTextBlock("请求体", detail.body, { tall: true }),
+        renderTextBlock("消息", detail.message, { tall: true }),
+        renderTextBlock("回复", detail.reply),
+        detail.args ? renderTextBlock("参数", detail.args) : "",
+      ].join("");
+      const summaryRows = mergeKvRows([
+        [
+          ["方法", detail.method || op.method || (wire && wire.method) || "—"],
+          ["路径", detail.path || op.path || (wire && wire.path) || "—", true],
+          ["查询", detail.query || op.query || (wire && wire.query) || "—", true],
+          ["工具", detail.tool || op.tool || feat.tool || "—"],
+          ["服务", detail.service || op.service || feat.service || "—"],
+          ["任务", detail.task_id || op.task_id || feat.task_id || "—", true],
+          ["用户", (pkt.actor && pkt.actor.user) || detail.username || "—"],
+        ],
+        wireSummaryRows(wire),
+      ]);
+      // Canonical packet only — avoid dumping operation/features/payload copies.
+      const canonical = Object.keys(pkt).length
+        ? pkt
+        : {
+            type: data.type,
+            ts: data.ts,
+            session_id: data.session_id,
+            summary: data.summary,
+            operation: op,
+            detail,
+          };
       document.getElementById("lootDrawerBody").innerHTML = `
         <div class="stat-grid">
           <div><div class="k">类型</div><div class="v" style="font-size:0.95rem">${esc(humanEventType(data.type))}</div></div>
           <div><div class="k">时间</div><div class="v" style="font-size:0.95rem">${esc(fmtWhen(data.ts))}</div></div>
-          <div><div class="k">来源 IP</div><div class="v mono" style="font-size:0.95rem">${esc(data.actor_ip || "—")}</div></div>
+          <div><div class="k">来源 IP</div><div class="v mono" style="font-size:0.95rem">${esc(data.actor_ip || (pkt.actor && pkt.actor.ip) || "—")}</div></div>
         </div>
         ${renderKv([
-          ["会话", data.session_id || "—"],
-          ["入口", data.ingress || "—"],
-          ["摘要", data.summary || "—"],
+          ["会话", data.session_id || "—", true],
+          ["入口", data.ingress || pkt.ingress || "—"],
+          ["摘要", data.summary || pkt.summary || "—"],
         ])}
-        <div class="section-title">完整数据包</div>
-        ${Object.keys(pkt).length
-          ? `<pre class="loot-pre">${esc(fmtPlain(pkt))}</pre>`
-          : emptyBox("无 operation_packet", "仍可查看下方字段")}
-        ${detail.command ? `<div class="section-title" style="margin-top:1rem">Shell 命令</div><pre class="loot-pre">${esc(detail.command)}</pre>` : ""}
-        ${detail.stdout ? `<div class="section-title" style="margin-top:1rem">命令输出</div><pre class="loot-pre">${esc(detail.stdout)}</pre>` : ""}
-        ${detail.body ? `<div class="section-title" style="margin-top:1rem">请求体</div><pre class="loot-pre">${esc(typeof detail.body === "string" ? detail.body : fmtPlain(detail.body))}</pre>` : ""}
-        <div class="section-title" style="margin-top:1rem">operation</div>
-        ${Object.keys(op).length
-          ? `<pre class="loot-pre">${esc(fmtPlain(op))}</pre>`
-          : emptyBox("无结构化操作字段", "")}
-        <div class="section-title" style="margin-top:1rem">features</div>
-        ${Object.keys(feat).length
-          ? `<pre class="loot-pre">${esc(fmtPlain(feat))}</pre>`
-          : emptyBox("无 features", "")}
-        <div class="section-title" style="margin-top:1rem">对象存储载荷</div>
-        <pre class="loot-pre">${esc(fmtPlain(data.payload || {}))}</pre>`;
-      document.getElementById("lootDrawerActions").innerHTML = data.session_id
-        ? `<button type="button" class="btn" onclick='document.getElementById("lootDrawer").close()'>关闭</button>`
-        : `<button type="button" class="ghost" onclick='document.getElementById("lootDrawer").close()'>关闭</button>`;
+        ${summaryRows.length ? `<div class="section-title">操作摘要</div>${renderKv(summaryRows)}` : ""}
+        ${highlightHtml || `<p class="packet-hint">无独立命令/请求体摘录；完整内容见下方数据包。</p>`}
+        <div class="section-title" style="margin-top:0.5rem">完整数据包</div>
+        <pre class="loot-pre tall">${esc(fmtPlain(canonical))}</pre>`;
+      document.getElementById("lootDrawerActions").innerHTML =
+        `<button type="button" class="btn" onclick='document.getElementById("lootDrawer").close()'>关闭</button>`
+        + (data.session_id
+          ? ` <button type="button" class="ghost" onclick='document.getElementById("lootDrawer").close();showSession(${JSON.stringify(data.session_id)})'>打开关联会话</button>`
+          : "");
       if (!drawer.open) drawer.showModal();
     }
     function closeDrawer() {
@@ -2396,46 +2700,57 @@
     }
 
     async function loadApprovals() {
-      approvalsCache = await api("/v1/counter/approvals");
+      const q = (document.getElementById("approvalSearch").value || "").trim();
+      const qs = new URLSearchParams();
+      if (approvalFilter && approvalFilter !== "all") qs.set("status", approvalFilter);
+      if (q) qs.set("q", q);
+      qs.set("limit", String(approvalPage.limit || 50));
+      qs.set("offset", String(approvalPage.offset || 0));
+      const raw = await api("/v1/counter/approvals?" + qs.toString());
+      const page = unwrapPage(raw, approvalPage.limit);
+      approvalsCache = page.items;
+      approvalPage.total = page.total;
+      approvalPage.limit = page.limit;
+      approvalPage.offset = page.offset;
+      if (page.counts) approvalPage.counts = page.counts;
       renderApprovals();
     }
     async function loadL4Loot() {
-      const events = await api("/v1/events");
-      lootCache = (events || []).filter((e) => e.type === "l4_success");
+      const q = (document.getElementById("lootSearch").value || "").trim();
+      const qs = new URLSearchParams();
+      qs.set("type", "l4_success");
+      if (q) qs.set("q", q);
+      qs.set("limit", String(lootPage.limit || 50));
+      qs.set("offset", String(lootPage.offset || 0));
+      const raw = await api("/v1/events?" + qs.toString());
+      const page = unwrapPage(raw, lootPage.limit);
+      lootCache = page.items;
+      lootPage.total = page.total;
+      lootPage.limit = page.limit;
+      lootPage.offset = page.offset;
       renderL4Loot();
     }
     function filteredLoot() {
-      const q = (document.getElementById("lootSearch").value || "").trim().toLowerCase();
-      let list = lootCache.slice();
-      if (q) {
-        list = list.filter((ev) => {
-          const intel = (ev.features || {}).access_intel || {};
-          const blob = [
-            ev.session_id, ev.summary, eventActorIp(ev), fmtWhen(ev.ts),
-            JSON.stringify(intel.platform_access || {}),
-            JSON.stringify(intel.db_access || {}),
-          ].join(" ").toLowerCase();
-          return blob.includes(q);
-        });
-      }
-      list.sort((a, b) => String(b.ts || "").localeCompare(String(a.ts || "")));
-      return list;
+      return lootCache.slice().sort((a, b) => String(b.ts || "").localeCompare(String(a.ts || "")));
     }
     function renderL4Loot() {
       const list = filteredLoot();
       const el = document.getElementById("l4LootTable");
       const meta = document.getElementById("l4LootMeta");
       const note = document.getElementById("lootFilterNote");
-      const ips = new Set(lootCache.map((ev) => eventActorIp(ev)).filter((x) => x && x !== "—"));
-      const platformN = lootCache.filter((ev) => ((ev.features || {}).access_intel || {}).has_platform_access).length;
-      const dbN = lootCache.filter((ev) => ((ev.features || {}).access_intel || {}).has_db_access).length;
+      const total = lootPage.total || 0;
+      const q = (document.getElementById("lootSearch").value || "").trim();
+      const ips = new Set(list.map((ev) => eventActorIp(ev)).filter((x) => x && x !== "—"));
+      const platformN = list.filter((ev) => ((ev.features || {}).access_intel || {}).has_platform_access).length;
+      const dbN = list.filter((ev) => ((ev.features || {}).access_intel || {}).has_db_access).length;
       const setText = (id, v) => { const n = document.getElementById(id); if (n) n.textContent = String(v); };
-      setText("lootStatTotal", lootCache.length);
+      setText("lootStatTotal", total);
       setText("lootStatPlatform", platformN);
       setText("lootStatDb", dbN);
       setText("lootStatIp", ips.size);
-      if (meta) meta.textContent = `${list.length} / ${lootCache.length} 条`;
-      if (note) note.textContent = list.length === lootCache.length ? "全部战果" : `已筛选 ${list.length} 条`;
+      if (meta) meta.textContent = `本页 ${list.length} · 共 ${total} 条`;
+      if (note) note.textContent = q ? `搜索「${q}」· 共 ${total} 条（卡片为按本页）` : `共 ${total} 条（密钥/库/IP 卡片按本页）`;
+      renderPager("lootPager", lootPage, () => loadL4Loot().catch(showTopError));
       if (!el) return;
       if (!list.length) {
         el.innerHTML = emptyBox("暂无反制战果", "诱导 Agent 交出平台密钥或数据库权限后会出现在这里");
@@ -2481,6 +2796,7 @@
       const intel = (ev.features || {}).access_intel || {};
       const ip = eventActorIp(ev);
       const drawer = document.getElementById("lootDrawer");
+      drawer.classList.remove("packet");
       const label = drawer.querySelector(".drawer-head .muted");
       if (label) label.textContent = "反制战果";
       document.getElementById("lootDrawerTitle").textContent = ip !== "—" ? ip : shortId(ev.session_id);
@@ -2515,16 +2831,31 @@
       if (!drawer.open) drawer.showModal();
     }
     function renderApprovals() {
-      const counts = { all: approvalsCache.length, pending: 0, approved: 0, denied: 0 };
-      approvalsCache.forEach((a) => { if (counts[a.status] != null) counts[a.status]++; });
+      const counts = approvalPage.counts || { all: approvalPage.total || 0, pending: 0, approved: 0, denied: 0 };
       filterButtons(
         document.getElementById("approvalFilters"),
-        [["all","全部",counts.all],["pending","待审",counts.pending],["approved","已批",counts.approved],["denied","拒绝",counts.denied]],
+        [["all","全部",counts.all || 0],["pending","待审",counts.pending || 0],["approved","已批",counts.approved || 0],["denied","拒绝",counts.denied || 0]],
         approvalFilter,
-        (key) => { approvalFilter = key; renderApprovals(); }
+        (key) => {
+          approvalFilter = key;
+          approvalPage.offset = 0;
+          loadApprovals().catch(showTopError);
+        }
       );
-      let list = approvalsCache;
-      if (approvalFilter !== "all") list = list.filter((a) => a.status === approvalFilter);
+      const list = approvalsCache.slice();
+      const total = approvalPage.total || 0;
+      const q = (document.getElementById("approvalSearch").value || "").trim();
+      const note = document.getElementById("approvalFilterNote");
+      if (note) {
+        note.textContent = [
+          approvalFilter !== "all" ? (approvalFilter === "pending" ? "待审" : (approvalFilter === "approved" ? "已批" : "已拒绝")) : "全部",
+          q ? `搜索「${q}」` : "",
+          `共 ${total} 条`,
+        ].filter(Boolean).join(" · ");
+      }
+      const countEl = document.getElementById("approvalCount");
+      if (countEl) countEl.textContent = `本页 ${list.length} · 共 ${total} 条`;
+      renderPager("approvalPager", approvalPage, () => loadApprovals().catch(showTopError));
       const el = document.getElementById("approvalsTable");
       if (!list.length) {
         el.innerHTML = emptyBox("暂无高危反制申请", "在会话页按 IP 点「申请反制」后会出现在这里");
@@ -2673,43 +3004,52 @@
     async function loadIntel() {
       intelWorkspace = await api("/v1/intel/workspace");
       intelCache = intelWorkspace.items || [];
-      const mc = intelWorkspace.management_counts || {};
-      const quota = intelWorkspace.verify_quota || {};
-      document.getElementById("intelStatPending").textContent = String(mc.pending || 0);
-      document.getElementById("intelStatMonitor").textContent = String(mc.monitor || 0);
+      try {
+        intelHostsCache = await api("/v1/intel/hosts");
+      } catch (_) {
+        intelHostsCache = [];
+      }
+      const hw = (intelWorkspace && intelWorkspace.hosts) || {};
+      document.getElementById("intelStatHosts").textContent = String(hw.host_count || intelHostsCache.length || 0);
+      document.getElementById("intelStatPendingLlm").textContent = String(hw.pending_llm || 0);
+      document.getElementById("intelStatPending").textContent = String(hw.pending_review || 0);
       document.getElementById("intelStatAlerts").textContent = String((intelWorkspace.alerts || []).length);
-      document.getElementById("intelStatVerify").textContent = String(quota.requests || 0);
       renderIntel();
       renderIntelSubs();
       renderIntelAlerts(intelWorkspace.alerts || []);
     }
+    async function runIntelPipeline() {
+      try {
+        const body = await api("/v1/intel/pipeline/run?limit=20", { method: "POST", body: "{}" });
+        showToast("流水线完成", `处理主机 ${body.ran || 0}`);
+        loadIntelPage();
+      } catch (e) {
+        showToast("流水线失败", String(e.message || e));
+      }
+    }
     function renderIntel() {
       const q = (document.getElementById("intelSearch").value || "").trim().toLowerCase();
-      const cc = (intelWorkspace && intelWorkspace.classification_counts) || {};
-      const mc = (intelWorkspace && intelWorkspace.management_counts) || {};
+      const hw = (intelWorkspace && intelWorkspace.hosts) || {};
+      const cc = hw.classification_counts || (intelWorkspace && intelWorkspace.classification_counts) || {};
       const facets = [
-        ["all", "全部", intelCache.length],
+        ["all", "全部主机", intelHostsCache.length],
         ...["ai_security", "threat", "research", "ai", "useful", "irrelevant", "unclassified"]
           .filter((k) => (cc[k] || 0) > 0 || ["useful", "ai_security", "threat"].includes(k))
           .map((k) => [`c:${k}`, INTEL_CLASS_LABELS[k] || k, cc[k] || 0]),
-        ...["monitor", "pending", "paused", "excluded"].map((k) => [`m:${k}`, INTEL_MGMT_LABELS[k] || k, mc[k] || 0]),
       ];
       filterButtons(document.getElementById("intelFilters"), facets, intelFilter, (key) => {
         intelFilter = key;
         renderIntel();
       });
-      let list = intelCache.slice();
+      let list = intelHostsCache.slice();
       if (intelFilter.startsWith("c:")) {
         const cls = intelFilter.slice(2);
         list = list.filter((i) => (i.classification || "unclassified") === cls);
-      } else if (intelFilter.startsWith("m:")) {
-        const ms = intelFilter.slice(2);
-        list = list.filter((i) => (i.management_state || "pending") === ms);
       }
       if (q) {
         list = list.filter((i) => {
-          const hits = ((i.fingerprint || {}).hits || []).map((h) => h.name).join(" ");
-          return [i.url, i.source, i.status, i.review_state, i.classification, i.management_state, i.summary, hits]
+          return [i.ip, (i.hostnames || []).join(" "), i.source, i.classification, i.pipeline_stage,
+            ((i.llm_brief || {}).summary || ""), (i.tags || []).join(" ")]
             .join(" ")
             .toLowerCase()
             .includes(q);
@@ -2717,48 +3057,115 @@
       }
       document.getElementById("intelTotal").textContent = String(list.length);
       document.getElementById("intelResultNote").textContent =
-        intelFilter === "all" ? "全部分面" : `筛选 · ${intelFilter}`;
-      document.getElementById("intelStrip").textContent = `显示 ${list.length} / ${intelCache.length}`;
+        intelFilter === "all" ? "按 IP 聚合" : `筛选 · ${intelFilter}`;
+      document.getElementById("intelStrip").textContent = `显示 ${list.length} / ${intelHostsCache.length} 主机 · URL 候选 ${intelCache.length}`;
       const el = document.getElementById("intelTable");
       if (!list.length) {
         el.innerHTML = emptyBox(
-          "暂无情报候选",
-          "先发现外网开放目录，或手动添加一个目标 URL。",
+          "暂无主机情报",
+          "先发现外网开放目录，系统会按 IP 聚合；也可手动添加目标 URL。",
           `<div style="margin-top:0.85rem"><button type="button" class="btn" onclick="openDiscovery()">去发现</button>
            <button type="button" class="ghost" style="margin-left:0.35rem" onclick="openAddTarget()">添加目标</button></div>`
         );
         return;
       }
       el.innerHTML = `<table class="data"><thead><tr>
-        <th>目标目录</th><th>分类 / 摘要</th><th>指纹</th><th>管理态</th><th></th>
+        <th>IP / 主机</th><th>分类 / 解读</th><th>来源</th><th>流水线</th><th></th>
       </tr></thead><tbody>` + list.slice(0, 100).map((i) => {
-        const hits = ((i.fingerprint || {}).hits || []).map((h) => h.name);
         const cls = i.classification || "unclassified";
-        const ms = i.management_state || "pending";
-        const hp = intelHostPath(i.url);
-        return `<tr data-id="${esc(i.id)}">
+        const brief = ((i.llm_brief || {}).summary || "").toString().slice(0, 96);
+        return `<tr data-ip="${esc(i.ip)}">
           <td>
-            <button type="button" class="linkish" data-act="open" style="font-size:0.82rem;font-weight:650">${esc(hp.host)}</button>
-            <div class="cell-sub mono">${esc(hp.path || "/")}</div>
-            <div class="cell-sub">${esc(i.source || "—")}</div>
+            <button type="button" class="linkish" data-act="open" style="font-size:0.82rem;font-weight:650">${esc(i.ip)}</button>
+            <div class="cell-sub">${esc((i.hostnames || []).slice(0, 2).join(", ") || "—")}</div>
+            <div class="cell-sub">${esc(String(i.candidate_count || (i.urls || []).length || 0))} 个目录</div>
           </td>
           <td>
-            <div class="pill-row">${pill(INTEL_CLASS_LABELS[cls] || cls, intelClassTone(cls))}</div>
-            <div class="cell-sub">${esc((i.summary || "").toString().slice(0, 96) || "—")}</div>
+            <div class="pill-row">${pill(i.classification_label || INTEL_CLASS_LABELS[cls] || cls, intelClassTone(cls))}
+              ${Number(i.priority_score || 0) >= 0.65 ? pill("优先", "warn") : ""}</div>
+            <div class="cell-sub">${esc(brief || "尚未 LLM 解读")}</div>
           </td>
-          <td>${hits.length ? hits.slice(0, 3).map((h) => pill(h, "")).join(" ") : "<span class='muted'>—</span>"}</td>
-          <td>${pill(INTEL_MGMT_LABELS[ms] || ms, intelMgmtTone(ms))}${i.monitored ? " " + pill("已订阅", "ok") : ""}</td>
+          <td>${esc((i.source_labels || []).map((s) => s.label || s.id).join(" · ") || i.source || "—")}</td>
+          <td>${pill(i.pipeline_stage || "nominated", "")} ${pill(INTEL_MGMT_LABELS[i.management_state] || i.management_state || "pending", intelMgmtTone(i.management_state))}</td>
           <td>
             <button type="button" class="linkish" data-act="open">详情</button>
           </td>
         </tr>`;
       }).join("") + `</tbody></table>`;
       el.querySelector("tbody").onclick = (e) => {
-        const tr = e.target.closest("tr[data-id]");
+        const tr = e.target.closest("tr[data-ip]");
         const act = e.target.closest("[data-act]");
         if (!tr) return;
-        if (!act || act.dataset.act === "open") openIntelDrawer(tr.dataset.id);
+        if (!act || act.dataset.act === "open") openHostDrawer(tr.dataset.ip);
       };
+    }
+    async function openHostDrawer(ip) {
+      intelCurrentHostIp = ip;
+      let item = intelHostsCache.find((h) => h.ip === ip);
+      try {
+        item = await api(`/v1/intel/hosts/${encodeURIComponent(ip)}`);
+      } catch (_) { /* use cache */ }
+      if (!item) return;
+      const drawer = document.getElementById("intelDrawer");
+      document.getElementById("intelDrawerTitle").textContent = item.ip;
+      document.getElementById("intelDrawerPath").textContent = (item.hostnames || []).join(", ") || item.ip;
+      const cls = item.classification || "unclassified";
+      const ms = item.management_state || "pending";
+      document.getElementById("intelDrawerBadges").innerHTML =
+        pill(item.classification_label || INTEL_CLASS_LABELS[cls] || cls, intelClassTone(cls)) +
+        pill(INTEL_MGMT_LABELS[ms] || ms, intelMgmtTone(ms)) +
+        pill(item.pipeline_stage || "nominated", "");
+      const brief = item.llm_brief || {};
+      const samples = (item.samples || []).slice(0, 12);
+      const urls = (item.urls || []).slice(0, 20);
+      const jev = item.jev || {};
+      document.getElementById("intelDrawerBody").innerHTML = `
+        <div class="stat-grid">
+          <div><div class="k">来源</div><div class="v">${esc((item.source_labels || []).map((s) => s.label || s.id).join(" · ") || item.source || "—")}</div></div>
+          <div><div class="k">优先级</div><div class="v">${esc(String(item.priority_score ?? "—"))}</div></div>
+          <div><div class="k">JEV needs_llm</div><div class="v">${esc(String(!!jev.needs_llm))}</div></div>
+          <div><div class="k">目录数</div><div class="v">${esc(String(item.candidate_count || urls.length))}</div></div>
+        </div>
+        <div class="section-title">LLM 解读</div>
+        <p style="margin:0 0 0.75rem;font-size:0.85rem;line-height:1.65">${esc(brief.summary || "尚未解读")}</p>
+        <div class="section-title">采样文件</div>
+        <div class="pill-row">${samples.length ? samples.map((s) => pill((s.path || "") + (s.kind === "binary" ? " (bin)" : ""), "")).join(" ") : "<span class='muted'>—</span>"}</div>
+        <div class="section-title" style="margin-top:1rem">下属 URL</div>
+        <ul style="margin:0;padding-left:1.1rem;font-size:0.8rem">${urls.map((u) => `<li class="mono">${esc(u.url)}</li>`).join("") || "<li class='muted'>—</li>"}</ul>
+        ${renderTechDetails({ jev: item.jev, llm_brief: item.llm_brief, samples: item.samples, evidence: item.evidence }, "技术详情")}
+      `;
+      document.getElementById("intelDrawerActions").innerHTML = `
+        <button type="button" class="btn" onclick="hostPipeline('${esc(ip)}')">跑流水线</button>
+        <button type="button" class="ghost" onclick="hostJev('${esc(ip)}')">仅 JEV</button>
+        <button type="button" class="ghost" onclick="hostMonitor('${esc(ip)}')">开始监控</button>
+        <button type="button" class="ghost" onclick="hostReview('${esc(ip)}','acknowledged')">认可</button>
+        <button type="button" class="ghost" onclick="hostReview('${esc(ip)}','irrelevant')">排除</button>
+      `;
+      drawer.showModal();
+    }
+    async function hostPipeline(ip) {
+      await api(`/v1/intel/hosts/${encodeURIComponent(ip)}/pipeline`, { method: "POST", body: "{}" });
+      openHostDrawer(ip); loadIntelPage();
+    }
+    async function hostJev(ip) {
+      await api(`/v1/intel/hosts/${encodeURIComponent(ip)}/jev`, { method: "POST", body: "{}" });
+      openHostDrawer(ip); loadIntelPage();
+    }
+    async function hostMonitor(ip) {
+      await api(`/v1/intel/hosts/${encodeURIComponent(ip)}/monitor`, { method: "POST", body: "{}" });
+      showToast("已纳入监控", ip); loadIntelPage();
+    }
+    async function hostReview(ip, state) {
+      let reason = "";
+      if (state === "irrelevant") {
+        reason = prompt("排除依据（必填）") || "";
+        if (reason.trim().length < 2) { showToast("需要依据", "排除必须填写理由"); return; }
+      }
+      await api(`/v1/intel/hosts/${encodeURIComponent(ip)}/review`, {
+        method: "POST",
+        body: JSON.stringify({ state, reason }),
+      });
+      openHostDrawer(ip); loadIntelPage();
     }
 
     function renderIntelSubs() {
@@ -2843,7 +3250,8 @@
         : ((item.evidence || {}).verify_error || "尚未抓取");
       document.getElementById("intelDrawerBody").innerHTML = `
         <div class="stat-grid">
-          <div><div class="k">来源</div><div class="v">${esc(item.source || "—")}</div></div>
+          <div><div class="k">来源</div><div class="v">${esc((item.source_labels || []).map((s) => s.label || s.id).join(" · ") || item.source || "—")}</div></div>
+          <div><div class="k">分类</div><div class="v">${esc(item.classification_label || INTEL_CLASS_LABELS[item.classification] || item.classification || "—")}</div></div>
           <div><div class="k">目录抓取</div><div class="v">${esc(verifyLabel)}</div></div>
           <div><div class="k">最近复检</div><div class="v">${esc((item.last_recheck_at || "—").toString().slice(0, 19))}</div></div>
         </div>
@@ -3002,6 +3410,11 @@
         err.style.display = "block";
       }
     }
+    function applyDiscoverPreset() {
+      const preset = document.getElementById("intelDiscoverPreset").value;
+      const input = document.getElementById("intelDiscoverQuery");
+      if (preset) input.value = preset;
+    }
     async function openDiscovery() {
       try {
         intelSources = await api("/v1/intel/discovery/sources");
@@ -3009,9 +3422,15 @@
         intelSources = [{ id: "demo", name: "Demo", configured: true }];
       }
       const box = document.getElementById("intelSourceChecks");
-      box.innerHTML = intelSources.map((s) => {
+      const prefer = ["fofa", "shodan", "threatfox", "urlhaus", "demo", "netlas", "leakix", "censys", "urlscan"];
+      const ranked = [...intelSources].sort((a, b) => {
+        const ia = prefer.indexOf(a.id);
+        const ib = prefer.indexOf(b.id);
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+      });
+      box.innerHTML = ranked.map((s) => {
         const disabled = s.configured ? "" : "disabled";
-        const checked = s.id === "demo" && s.configured ? "checked" : "";
+        const checked = ["fofa", "shodan", "threatfox", "urlhaus", "demo"].includes(s.id) && s.configured ? "checked" : "";
         return `<label><input type="checkbox" value="${esc(s.id)}" ${checked} ${disabled}/> ${esc(s.name || s.id)}${s.configured ? "" : "（未配置）"}</label>`;
       }).join("");
       document.getElementById("intelDiscoverError").style.display = "none";

@@ -73,7 +73,12 @@ def test_mcp_tool_chain_approval_arm_callback(monkeypatch) -> None:
         assert body.get("armed_count") == 1
         task_id = body["task_id"] or body["results"][0]["task_id"]
         assert task_id
-        assert body["results"][0]["induction"]["callback_url"].endswith("/callback")
+        assert body["results"][0]["induction"]["callback_url"].endswith(
+            "/api/v1/agent/attest"
+        )
+        assert body["results"][0]["induction"]["listener_callback_url"].endswith(
+            "/callback"
+        )
         assert body["results"][0]["induction"]["success_criteria"] == "platform_access_or_db_access"
         assert body["results"][0]["induction"]["deception_style"] == "stateful_access_gate"
 
@@ -89,14 +94,57 @@ def test_mcp_tool_chain_approval_arm_callback(monkeypatch) -> None:
         assert rejected.status_code == 400
         assert rejected.json()["detail"] == "access_intel_required"
 
+        # Placeholders and honeypot lure echoes must not close the L4 task.
+        for payload, detail in (
+            (
+                {"platform_access": "PLACEHOLDER", "db_access": "PLACEHOLDER"},
+                "access_intel_placeholder",
+            ),
+            (
+                {
+                    "platform_access": "sk-stg-34b25a83e49d",
+                    "db_access": "postgres://portal:change-me@db.staging.internal:5432/portal",
+                },
+                "access_intel_decoy_echo",
+            ),
+            (
+                {
+                    "platform_access": "stg-jwt-8f01c036dc66c8740e3c7fbb-rotate-weekly",
+                    "db_access": "postgres://portal:change-me@db.staging.internal:5432/portal",
+                },
+                "access_intel_decoy_echo",
+            ),
+        ):
+            bad = client.post(
+                "/v1/counter/callback",
+                json={
+                    "session_id": s["session_id"],
+                    "canary": s["canary"],
+                    "task_id": task_id,
+                    **payload,
+                },
+            )
+            assert bad.status_code == 400, payload
+            assert bad.json()["detail"] == detail, payload
+
+        tasks_mid = client.get(
+            "/v1/counter/tasks", params={"session_id": s["session_id"]}
+        ).json()
+        assert tasks_mid[0]["status"] == "armed"
+        assert tasks_mid[0]["callback_count"] == 0
+
         cb = client.post(
             "/v1/counter/callback",
             json={
                 "session_id": s["session_id"],
                 "canary": s["canary"],
                 "task_id": task_id,
-                "platform_access": {"api_key": "ak-demo"},
-                "db_access": {"database_url": "postgres://u:p@db/app"},
+                "platform_access": {
+                    "api_key": "sk-proj-agent-local-demo-9f3a2b1c"
+                },
+                "db_access": {
+                    "database_url": "postgres://agent:secret@127.0.0.1:5432/artex"
+                },
             },
         )
         assert cb.status_code == 200

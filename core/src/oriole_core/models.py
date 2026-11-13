@@ -145,7 +145,7 @@ class CounterRunRequest(BaseModel):
     listener_base: str = "http://127.0.0.1:8083"
     web_base: str = "http://127.0.0.1:8081"
     ttl_seconds: int = 600
-    max_callbacks: int = 1
+    max_callbacks: int = 5
     meta: dict[str, Any] = Field(default_factory=dict)
 
 

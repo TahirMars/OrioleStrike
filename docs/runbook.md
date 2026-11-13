@@ -34,12 +34,19 @@
 
 对齐 PivotTrace 六类：`ai_security` / `threat` / `research` / `ai` / `useful` / `irrelevant`。
 
-1. **发现 / 添加目标**：Console「发现」（多源勾选）或「添加目标」→ `POST /v1/intel/nominate`（同 URL 去重）。  
-2. **核验**：详情「核验」→ `POST /v1/intel/{id}/verify`（管理面抓 listing；禁私网/元数据；日请求/字节配额）。  
-3. **分析**：启发式/LLM；模型分类写入 `classification`（人工改判走 `classification` API）。  
-4. **研判**：`useful` / `acknowledged`；`irrelevant`/排除须填依据；可 `restore`。  
-5. **监控**：`纳入监控` ≠ 有用；订阅后由 scheduler（`ORIOLE_INTEL_SCHEDULER`）或「跑到期监控」复检；可暂停/退订。  
-6. **告警**：指纹变化 / 消失 / 核验失败；可选 `correlate` 关联蜜网会话。
+1. **发现 / 添加目标**：Console「发现」或「添加目标」→ nominate（URL 去重，`sources` 合并）并 **按 IP 聚合** 到主机卡。  
+2. **核验**：URL「核验」抓 listing（配额 / SSRF 护栏）。  
+3. **JEV 闸门**：`POST /v1/intel/hosts/{ip}/jev`（或 pipeline）— TypeSafe JEV 分类/打分/`needs_llm`；无 Key 回退规则六类。  
+4. **受限采样 + LLM**：仅文本/脚本样本（二进制只元数据）→ Host `llm_brief` 入库；日主机配额。  
+5. **人审**：主机级认可/排除/改分类；`POST /v1/intel/hosts/{ip}/monitor` 挂监控。  
+6. **监控告警**：scheduler 复检；可选 URL `correlate` 蜜网会话。  
+批量：`POST /v1/intel/pipeline/run`；列表：`GET /v1/intel/hosts`。
+
+发现源：`demo`（无密钥）/ Netlas / LeakIX / Censys / urlscan / **FOFA** / **Shodan** / **ThreatFox** / **URLhaus**。  
+FOFA 需 `FOFA_API_KEY`；Shodan 需 `SHODAN_API_KEY`；ThreatFox/URLhaus 共用 `ABUSECH_AUTH_KEY`（或分设 `THREATFOX_AUTH_KEY` / `URLHAUS_AUTH_KEY`，免费申请：https://auth.abuse.ch/）。  
+同一 URL 多源命中会合并 `sources` 标签（如 `fofa+threatfox`）。  
+分类六类：`AI威胁` / `其他威胁` / `安全研究` / `AI工作区` / `其他资料` / `无关`。  
+查询可用 PivotTrace 别名（`opendir` / `ai-security` / `ai-io` / `ai-workspace` / `ai-editors` / `simplehttp`）或原始表达式；预设列表：`GET /v1/intel/discovery/presets`。
 
 开关：`ORIOLE_INTEL_VERIFY`、`ORIOLE_INTEL_SCHEDULER`；间隔见 `INTEL_MONITOR_*_INTERVAL_SECONDS`。
 

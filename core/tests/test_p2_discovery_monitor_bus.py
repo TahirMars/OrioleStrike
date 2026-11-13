@@ -8,7 +8,7 @@ client = TestClient(app)
 def test_discovery_sources_and_demo_search() -> None:
     sources = client.get("/v1/intel/discovery/sources").json()
     ids = {s["id"] for s in sources}
-    assert {"demo", "netlas", "leakix", "censys", "urlscan"} <= ids
+    assert {"demo", "netlas", "leakix", "censys", "urlscan", "fofa", "shodan", "threatfox", "urlhaus"} <= ids
     assert any(s["id"] == "demo" and s["configured"] for s in sources)
 
     result = client.post(

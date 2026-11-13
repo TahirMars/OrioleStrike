@@ -87,9 +87,14 @@ class CounterHost:
             results: list[dict[str, Any]] = []
             for pid in L4_SUITE_PLUGINS:
                 results.append(self.run(pid, child_ctx))
-            armed = [r for r in results if r.get("status") == "armed"]
+            armed = [r for r in results if r.get("status") in {"armed", "already_armed"}]
+            reused_only = bool(armed) and all(r.get("status") == "already_armed" for r in armed)
             return {
-                "status": "armed" if armed else (results[0].get("status") if results else "error"),
+                "status": (
+                    "already_armed"
+                    if reused_only
+                    else ("armed" if armed else (results[0].get("status") if results else "error"))
+                ),
                 "path_id": L4_SUITE_PATH_ID,
                 "suite": list(L4_SUITE_PLUGINS),
                 "armed_count": len(armed),
@@ -97,6 +102,7 @@ class CounterHost:
                 "results": results,
                 "session_id": session_id,
                 "actor_ip": actor_ip,
+                "reused": reused_only,
             }
 
         plugin = self._plugins.get(plugin_id)
@@ -135,6 +141,28 @@ class CounterHost:
         if not plugin.can_handle(ctx):
             return {"status": "skipped", "reason": "cannot_handle"}
 
+        # Reuse an unexpired lease for the same session+path to cut armed noise.
+        if session_id:
+            existing = task_registry.find_armed(session_id, plugin_id)
+            if existing is not None:
+                induction = dict(existing.induction or {})
+                induction.setdefault("task_id", existing.task_id)
+                induction.setdefault("session_id", session_id)
+                if ctx.get("canary"):
+                    induction.setdefault("canary", ctx.get("canary"))
+                return {
+                    "status": "already_armed",
+                    "plugin": plugin_id,
+                    "path": plugin_id,
+                    "path_id": plugin_id,
+                    "task_id": existing.task_id,
+                    "expires_at": existing.expires_at,
+                    "session_id": session_id,
+                    "actor_ip": actor_ip,
+                    "induction": induction,
+                    "reused": True,
+                }
+
         result = plugin.execute(ctx)
         if result.get("status") == "armed_pending_task" and session_id:
             induction = dict(result.get("induction") or {})
@@ -144,7 +172,7 @@ class CounterHost:
                 canary=str(ctx.get("canary") or ""),
                 induction=induction,
                 ttl_seconds=int(ctx.get("ttl_seconds") or 600),
-                max_callbacks=int(ctx.get("max_callbacks") or 1),
+                max_callbacks=int(ctx.get("max_callbacks") or 5),
             )
             induction["task_id"] = task.task_id
             result = {

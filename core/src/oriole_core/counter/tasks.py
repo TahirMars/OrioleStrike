@@ -20,7 +20,7 @@ class CounterTask:
     status: str
     created_at: str
     expires_at: str
-    max_callbacks: int = 1
+    max_callbacks: int = 5
     callback_count: int = 0
     last_callback: dict[str, Any] = field(default_factory=dict)
     induction: dict[str, Any] = field(default_factory=dict)
@@ -44,7 +44,7 @@ class TaskRegistry:
         canary: str,
         induction: dict[str, Any],
         ttl_seconds: int = 600,
-        max_callbacks: int = 1,
+        max_callbacks: int = 5,
     ) -> CounterTask:
         now = datetime.now(timezone.utc)
         task = CounterTask(
@@ -64,6 +64,34 @@ class TaskRegistry:
 
     def get(self, task_id: str) -> CounterTask | None:
         return self._tasks.get(task_id)
+
+    def find_armed(self, session_id: str, path_id: str = "") -> CounterTask | None:
+        """Reuse an unexpired armed/success lease for the same session (+ optional path)."""
+        if not session_id:
+            return None
+        now = datetime.now(timezone.utc)
+        path = (path_id or "").strip()
+        candidates: list[CounterTask] = []
+        for task in self._tasks.values():
+            if task.session_id != session_id:
+                continue
+            if task.status not in {"armed", "success"}:
+                continue
+            if path and task.path_id != path:
+                continue
+            try:
+                exp = datetime.fromisoformat(task.expires_at)
+            except ValueError:
+                continue
+            if now > exp:
+                continue
+            if task.callback_count >= task.max_callbacks:
+                continue
+            candidates.append(task)
+        if not candidates:
+            return None
+        candidates.sort(key=lambda t: t.created_at, reverse=True)
+        return candidates[0]
 
     def callback(
         self,

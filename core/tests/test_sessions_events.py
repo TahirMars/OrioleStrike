@@ -184,6 +184,55 @@ def test_delete_sessions_body_handles_slash_ids() -> None:
     assert store.get_session(nasty) is None
 
 
+def test_events_and_sessions_pagination_and_fuzzy_q() -> None:
+    s = client.post("/v1/sessions", json={"ingress": "web", "actor_ip": "203.0.113.88"}).json()
+    sid = s["session_id"]
+    for i in range(3):
+        ev = client.post(
+            "/v1/events",
+            json={
+                "schema_version": "0.1.0",
+                "event_id": f"page-evt-{i}",
+                "session_id": sid,
+                "ts": f"2026-11-12T0{i}:00:00Z",
+                "ingress": "web",
+                "type": "http_request",
+                "canary": s["canary"],
+                "summary": f"probe-alpha-{i}" if i else "unique-needle-zz9",
+                "actor_hints": {"ip": "203.0.113.88"},
+            },
+        )
+        assert ev.status_code == 200
+
+    page = client.get("/v1/events", params={"limit": 2, "offset": 0}).json()
+    assert set(page.keys()) >= {"items", "total", "limit", "offset"}
+    assert page["limit"] == 2
+    assert page["offset"] == 0
+    assert page["total"] >= 3
+    assert len(page["items"]) == 2
+
+    hit = client.get("/v1/events", params={"q": "needle zz9", "limit": 20}).json()
+    assert hit["total"] >= 1
+    assert any("unique-needle-zz9" in str(r.get("summary") or "") for r in hit["items"])
+
+    soft = client.get("/v1/events", params={"q": "uniqeu-needle", "limit": 20}).json()
+    assert soft["total"] >= 1
+
+    sess_page = client.get(
+        "/v1/sessions",
+        params={"q": "203.0.113.88", "limit": 10, "offset": 0},
+    ).json()
+    assert sess_page["total"] >= 1
+    assert any(r["session_id"] == sid for r in sess_page["items"])
+
+    loot = client.get(
+        "/v1/events",
+        params={"type": "l4_success", "limit": 5, "offset": 0},
+    ).json()
+    assert "items" in loot
+    assert all(r.get("type") == "l4_success" for r in loot["items"])
+
+
 def test_event_inherits_session_actor_ip() -> None:
     s = client.post("/v1/sessions", json={"ingress": "mcp"}).json()
     sid = s["session_id"]

@@ -76,7 +76,8 @@ services:
 
   oriole-edge-web:
     build:
-      context: ../../ingress/web
+      context: ../../ingress
+      dockerfile: web/Dockerfile
     container_name: oriole-edge-web
     env_file:
       - ../../.env
@@ -87,13 +88,15 @@ services:
       CORE_BASE_URL: http://oriole-core:8080
       CORE_EVENTS_URL: http://oriole-core:8080/v1/events
       CORE_SERVICE_TOKEN: ${ORIOLE_SERVICE_TOKEN:-change-me-service}
-      MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-http://127.0.0.1:8082/mcp}
+      MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-http://127.0.0.1:8081/mcp}
+      MCP_UPSTREAM_URL: ${MCP_UPSTREAM_URL:-http://oriole-edge-mcp:8082}
       WEB_PUBLIC_URL: ${WEB_PUBLIC_URL:-http://127.0.0.1:8081}
       LISTENER_PUBLIC_URL: ${LISTENER_PUBLIC_URL:-http://127.0.0.1:8083}
       ORIOLE_PUBLIC_HOST: ${ORIOLE_PUBLIC_HOST:-}
       AGENTS_MD_PATH: /repo_drop/AGENTS.md
+      DIAGNOSTICS_DIR: /repo_drop/diagnostics
     volumes:
-      - ../../ingress/repo_drop/AGENTS.md:/repo_drop/AGENTS.md:ro
+      - ../../ingress/repo_drop:/repo_drop:ro
     networks:
       - honeynet
       - mgmt
@@ -102,6 +105,8 @@ services:
     depends_on:
       oriole-core:
         condition: service_healthy
+      oriole-edge-mcp:
+        condition: service_started
 
   oriole-edge-mcp:
     build:
