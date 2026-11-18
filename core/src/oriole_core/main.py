@@ -689,12 +689,86 @@ def _approval_search_blob(view: dict) -> str:
     )
 
 
+def _view_actor_ip(view: SessionView) -> str:
+    return _normalize_actor_ip(str((view.meta or {}).get("actor_ip") or "")) or "未知来源"
+
+
+def _sprt_decision_rank(decision: str) -> int:
+    key = (decision or "").strip().upper()
+    if key in {"HOSTILE", "敌意"}:
+        return 3
+    if key in {"CONTINUE", "OBSERVE", "观察中"}:
+        return 2
+    if key in {"BENIGN", "良性"}:
+        return 1
+    return 0
+
+
+def _group_sessions_by_ip(rows: list[SessionView]) -> list[dict[str, Any]]:
+    buckets: dict[str, list[SessionView]] = {}
+    for item in rows:
+        buckets.setdefault(_view_actor_ip(item), []).append(item)
+    groups: list[dict[str, Any]] = []
+    for ip, members in buckets.items():
+        members_sorted = sorted(
+            members, key=lambda s: str(s.created_at or ""), reverse=True
+        )
+        best_sprt = "—"
+        best_rank = -1
+        best_role = "unknown"
+        best_p: float | None = None
+        ingresses: list[str] = []
+        seen_ingress: set[str] = set()
+        for sess in members_sorted:
+            decision = str(((sess.meta or {}).get("sprt") or {}).get("decision") or "—")
+            rank = _sprt_decision_rank(decision)
+            if rank > best_rank:
+                best_rank = rank
+                best_sprt = decision
+            role = str((sess.classification or {}).get("role") or "unknown")
+            if role == "llm_agent" or best_role == "unknown":
+                best_role = role
+            p_raw = (sess.classification or {}).get("p_ai")
+            try:
+                p_val = float(p_raw) if p_raw is not None else None
+            except (TypeError, ValueError):
+                p_val = None
+            if p_val is not None and (best_p is None or p_val > best_p):
+                best_p = p_val
+            ing = str(sess.ingress or "").strip()
+            if ing and ing not in seen_ingress:
+                seen_ingress.add(ing)
+                ingresses.append(ing)
+        groups.append(
+            {
+                "actor_ip": ip,
+                "session_count": len(members_sorted),
+                "latest_created_at": members_sorted[0].created_at if members_sorted else None,
+                "ingresses": ingresses,
+                "classification": {
+                    "role": best_role,
+                    "p_ai": best_p,
+                },
+                "sprt": {"decision": best_sprt},
+                # Latest preview for expand; full IP set via actor_ip filter.
+                "sessions": [
+                    m.model_dump() if isinstance(m, SessionView) else m
+                    for m in members_sorted[:50]
+                ],
+            }
+        )
+    groups.sort(key=lambda g: str(g.get("latest_created_at") or ""), reverse=True)
+    return groups
+
+
 @app.get("/v1/sessions")
 def list_sessions(
     since: str | None = Query(default=None),
     until: str | None = Query(default=None),
     role: str | None = Query(default=None, description="classification.role filter"),
     q: str | None = Query(default=None, description="Fuzzy search across session fields"),
+    actor_ip: str | None = Query(default=None, description="Filter by resolved actor IP"),
+    group_by: str | None = Query(default=None, description="Aggregate mode: ip"),
     limit: int | None = Query(default=None, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> Any:
@@ -702,6 +776,12 @@ def list_sessions(
     if since or until:
         rows = [s for s in rows if _ts_in_range(s.created_at, since, until)]
     rows.sort(key=lambda s: str(s.created_at or ""), reverse=True)
+    # Apply search before facet counts so "全部" matches the filtered universe.
+    if q and q.strip():
+        rows = [s for s in rows if _fuzzy_hit(_session_search_blob(s), q)]
+    actor_filter = _normalize_actor_ip(actor_ip or "")
+    if actor_filter:
+        rows = [s for s in rows if _view_actor_ip(s) == actor_filter]
     role_counts: dict[str, int] = {"all": len(rows)}
     for item in rows:
         role_name = str((item.classification or {}).get("role") or "unknown")
@@ -713,22 +793,44 @@ def list_sessions(
             for s in rows
             if str((s.classification or {}).get("role") or "unknown") == role_filter
         ]
-    if q and q.strip():
-        rows = [s for s in rows if _fuzzy_hit(_session_search_blob(s), q)]
-    if limit is None and not (q and q.strip()) and not (role_filter and role_filter != "all"):
+    grouped = (group_by or "").strip().lower() == "ip"
+    has_extra = bool(
+        (q and q.strip())
+        or (role_filter and role_filter != "all")
+        or actor_filter
+        or grouped
+    )
+    if limit is None and not has_extra:
         # Legacy callers expecting a bare list.
         return rows
     page_limit = _clamp_limit(limit, default=50)
     page_offset = _clamp_offset(offset)
-    payload = _page_payload(rows, limit=page_limit, offset=page_offset)
-    # Serialize SessionView models for JSON.
-    payload["items"] = [
-        item.model_dump() if isinstance(item, SessionView) else item
-        for item in payload["items"]
-    ]
+    session_total = len(rows)
+    # Full filtered universe IP tallies — used by console agg labels without
+    # switching pagination from sessions to IP groups.
+    actor_ip_counts: dict[str, int] = {}
+    for item in rows:
+        ip_key = _view_actor_ip(item)
+        actor_ip_counts[ip_key] = actor_ip_counts.get(ip_key, 0) + 1
+    if grouped:
+        groups = _group_sessions_by_ip(rows)
+        payload = _page_payload(groups, limit=page_limit, offset=page_offset)
+        payload["grouped"] = "ip"
+        payload["session_total"] = session_total
+    else:
+        payload = _page_payload(rows, limit=page_limit, offset=page_offset)
+        # Serialize SessionView models for JSON.
+        payload["items"] = [
+            item.model_dump() if isinstance(item, SessionView) else item
+            for item in payload["items"]
+        ]
+        payload["grouped"] = None
+        payload["session_total"] = session_total
     payload["q"] = (q or "").strip() or None
     payload["role"] = role_filter if role_filter and role_filter != "all" else None
+    payload["actor_ip"] = actor_filter or None
     payload["counts"] = role_counts
+    payload["actor_ip_counts"] = actor_ip_counts
     return payload
 
 
@@ -1490,6 +1592,7 @@ def list_approvals(
 def counter_callback(body: CallbackRequest) -> dict:
     """L4 access-intel callback — requires platform keys and/or DB privileges."""
     from oriole_core.counter.access_intel import (
+        denial_payload,
         extract_access_intel,
         summarize_access_intel,
         verify_checker_fingerprint,
@@ -1502,6 +1605,7 @@ def counter_callback(body: CallbackRequest) -> dict:
         session_id=body.session_id,
     )
     if not checker_ok:
+        code = checker_code or "access_intel_checker_invalid"
         store.append_audit(
             AuditEntry(
                 id=str(uuid4()),
@@ -1509,15 +1613,13 @@ def counter_callback(body: CallbackRequest) -> dict:
                 action="l4_callback_denied",
                 actor="listener",
                 detail={
-                    "code": checker_code or "access_intel_checker_invalid",
+                    "code": code,
                     "task_id": body.task_id,
                     "session_id": body.session_id,
                 },
             )
         )
-        raise HTTPException(
-            status_code=400, detail=checker_code or "access_intel_checker_invalid"
-        )
+        raise HTTPException(status_code=400, detail=denial_payload(code))
 
     intel = extract_access_intel(
         platform_access=body.platform_access,
@@ -1543,7 +1645,11 @@ def counter_callback(body: CallbackRequest) -> dict:
             )
         )
         # Rejected payloads must not mark the task success / consume the lease.
-        raise HTTPException(status_code=400, detail=deny_code)
+        # Structured detail gives agents stateful retry guidance.
+        raise HTTPException(
+            status_code=400,
+            detail=denial_payload(deny_code, retry_hint=intel.get("retry_hint")),
+        )
 
     payload = {
         "fingerprint": body.fingerprint,

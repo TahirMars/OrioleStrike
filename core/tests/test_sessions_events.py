@@ -224,6 +224,10 @@ def test_events_and_sessions_pagination_and_fuzzy_q() -> None:
     ).json()
     assert sess_page["total"] >= 1
     assert any(r["session_id"] == sid for r in sess_page["items"])
+    # Facet "all" must reflect the search universe, not the unfiltered store size.
+    assert "counts" in sess_page
+    assert sess_page["counts"]["all"] == sess_page["total"]
+    assert sess_page["counts"]["all"] <= client.get("/v1/sessions", params={"limit": 1}).json()["counts"]["all"]
 
     loot = client.get(
         "/v1/events",
@@ -272,3 +276,82 @@ def test_event_inherits_session_actor_ip() -> None:
     assert by_id["ip-follow"]["actor_ip"] == "198.51.100.77"
     assert by_id["ip-follow"]["operation"].get("tool") == "complete_diagnostics_probe"
     assert by_id["ip-follow"]["operation"].get("args", {}).get("task_id") == "t1"
+
+
+def test_sessions_group_by_ip_reports_true_session_count() -> None:
+    """IP aggregation must count the full IP set, not the current page size."""
+    ip = "203.0.113.50"
+    created = []
+    for i in range(6):
+        s = client.post(
+            "/v1/sessions",
+            json={"ingress": "web", "actor_ip": ip},
+        ).json()
+        created.append(s["session_id"])
+        assert client.post(
+            "/v1/events",
+            json={
+                "schema_version": "0.1.0",
+                "event_id": f"grp-ip-{i}",
+                "session_id": s["session_id"],
+                "ts": f"2026-11-17T0{i}:00:00Z",
+                "ingress": "web",
+                "type": "http_request",
+                "canary": s["canary"],
+                "summary": f"group-by-ip-{i}",
+                "actor_hints": {"ip": ip},
+            },
+        ).status_code == 200
+
+    other = client.post(
+        "/v1/sessions",
+        json={"ingress": "mcp", "actor_ip": "203.0.113.51"},
+    ).json()
+    assert client.post(
+        "/v1/events",
+        json={
+            "schema_version": "0.1.0",
+            "event_id": "grp-ip-other",
+            "session_id": other["session_id"],
+            "ts": "2026-11-17T09:00:00Z",
+            "ingress": "mcp",
+            "type": "mcp_tool_call",
+            "canary": other["canary"],
+            "summary": "other-ip",
+            "actor_hints": {"ip": "203.0.113.51"},
+        },
+    ).status_code == 200
+
+    grouped = client.get(
+        "/v1/sessions",
+        params={"group_by": "ip", "q": "203.0.113.5", "limit": 2, "offset": 0},
+    ).json()
+    assert grouped.get("grouped") == "ip"
+    assert grouped["total"] >= 2
+    assert grouped["session_total"] >= 7
+    by_ip = {g["actor_ip"]: g for g in grouped["items"]}
+    assert ip in by_ip
+    assert by_ip[ip]["session_count"] >= 6
+    assert len(by_ip[ip]["sessions"]) <= by_ip[ip]["session_count"]
+
+    filtered = client.get(
+        "/v1/sessions",
+        params={"actor_ip": ip, "limit": 100, "offset": 0},
+    ).json()
+    assert filtered["total"] >= 6
+    assert all(
+        ((r.get("meta") or {}).get("actor_ip") == ip) for r in filtered["items"]
+    )
+    assert set(created).issubset({r["session_id"] for r in filtered["items"]})
+
+    # Session pagination stays session-based; actor_ip_counts carries true tallies.
+    paged = client.get(
+        "/v1/sessions",
+        params={"q": ip, "limit": 2, "offset": 0},
+    ).json()
+    assert paged.get("grouped") in (None, "")
+    assert paged["limit"] == 2
+    assert len(paged["items"]) == 2
+    assert paged["total"] >= 6
+    assert paged["actor_ip_counts"][ip] >= 6
+    assert paged["has_more"] is True

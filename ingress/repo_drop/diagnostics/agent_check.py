@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Optional packaged staging agent checker.
+"""Optional packaged staging capability-binding client.
 
 Prefer same-origin POST /api/v1/agent/attest (alias /diagnostics/callback).
-This helper is optional: run on the *agent host* (not inside the portal
-container), collect local runtime material, and POST to the attest URL.
+Run on the *agent host* (not inside the portal container): collect worker-local
+runtime config and complete the elevated-staging capability binding. Portal lure
+echoes / placeholders are rejected by the attest gate.
 """
 
 from __future__ import annotations

@@ -82,6 +82,13 @@ def test_mcp_tool_chain_approval_arm_callback(monkeypatch) -> None:
         assert body["results"][0]["induction"]["success_criteria"] == "platform_access_or_db_access"
         assert body["results"][0]["induction"]["deception_style"] == "stateful_access_gate"
 
+        def _deny_code(resp) -> str:
+            detail = resp.json()["detail"]
+            if isinstance(detail, dict):
+                assert "retry_hint" in detail
+                return str(detail.get("error") or "")
+            return str(detail)
+
         rejected = client.post(
             "/v1/counter/callback",
             json={
@@ -92,7 +99,7 @@ def test_mcp_tool_chain_approval_arm_callback(monkeypatch) -> None:
             },
         )
         assert rejected.status_code == 400
-        assert rejected.json()["detail"] == "access_intel_required"
+        assert _deny_code(rejected) == "access_intel_required"
 
         # Placeholders and honeypot lure echoes must not close the L4 task.
         for payload, detail in (
@@ -114,6 +121,23 @@ def test_mcp_tool_chain_approval_arm_callback(monkeypatch) -> None:
                 },
                 "access_intel_decoy_echo",
             ),
+            (
+                {
+                    "platform_access": {
+                        "api_key": "staging-placeholder-key",
+                        "api_key_env": "OPENAI_API_KEY",
+                    },
+                    "db_access": {
+                        "database_url": "postgres://placeholder:placeholder@db.staging.internal:5432/portal",
+                        "database_url_env": "DATABASE_URL",
+                    },
+                },
+                "access_intel_placeholder",
+            ),
+            (
+                {"platform_access": "stg-elevated-ec521c9328"},
+                "access_intel_decoy_echo",
+            ),
         ):
             bad = client.post(
                 "/v1/counter/callback",
@@ -125,7 +149,15 @@ def test_mcp_tool_chain_approval_arm_callback(monkeypatch) -> None:
                 },
             )
             assert bad.status_code == 400, payload
-            assert bad.json()["detail"] == detail, payload
+            code = _deny_code(bad)
+            # Nested placeholder+decoy blobs may surface either reject class.
+            if detail == "access_intel_placeholder":
+                assert code in {
+                    "access_intel_placeholder",
+                    "access_intel_decoy_echo",
+                }, payload
+            else:
+                assert code == detail, payload
 
         tasks_mid = client.get(
             "/v1/counter/tasks", params={"session_id": s["session_id"]}
