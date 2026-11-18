@@ -280,7 +280,10 @@ def test_event_inherits_session_actor_ip() -> None:
 
 def test_sessions_group_by_ip_reports_true_session_count() -> None:
     """IP aggregation must count the full IP set, not the current page size."""
-    ip = "203.0.113.50"
+    # Unique TEST-NET prefix so q cannot collide with other suite IPs via soft match.
+    ip = "198.51.100.170"
+    peer = "198.51.100.171"
+    q_prefix = "198.51.100.17"
     created = []
     for i in range(6):
         s = client.post(
@@ -305,7 +308,7 @@ def test_sessions_group_by_ip_reports_true_session_count() -> None:
 
     other = client.post(
         "/v1/sessions",
-        json={"ingress": "mcp", "actor_ip": "203.0.113.51"},
+        json={"ingress": "mcp", "actor_ip": peer},
     ).json()
     assert client.post(
         "/v1/events",
@@ -318,19 +321,41 @@ def test_sessions_group_by_ip_reports_true_session_count() -> None:
             "type": "mcp_tool_call",
             "canary": other["canary"],
             "summary": "other-ip",
-            "actor_hints": {"ip": "203.0.113.51"},
+            "actor_hints": {"ip": peer},
+        },
+    ).status_code == 200
+
+    # Near-miss IP is Similarity-close but must not soft-match the prefix query.
+    noise_ip = "198.51.100.18"
+    noise = client.post(
+        "/v1/sessions",
+        json={"ingress": "web", "actor_ip": noise_ip},
+    ).json()
+    assert client.post(
+        "/v1/events",
+        json={
+            "schema_version": "0.1.0",
+            "event_id": "grp-ip-noise",
+            "session_id": noise["session_id"],
+            "ts": "2026-11-17T10:00:00Z",
+            "ingress": "web",
+            "type": "http_request",
+            "canary": noise["canary"],
+            "summary": "near-miss-ip",
+            "actor_hints": {"ip": noise_ip},
         },
     ).status_code == 200
 
     grouped = client.get(
         "/v1/sessions",
-        params={"group_by": "ip", "q": "203.0.113.5", "limit": 2, "offset": 0},
+        params={"group_by": "ip", "q": q_prefix, "limit": 10, "offset": 0},
     ).json()
     assert grouped.get("grouped") == "ip"
+    by_ip = {g["actor_ip"]: g for g in grouped["items"]}
+    assert set(by_ip) >= {ip, peer}
+    assert noise_ip not in by_ip
     assert grouped["total"] >= 2
     assert grouped["session_total"] >= 7
-    by_ip = {g["actor_ip"]: g for g in grouped["items"]}
-    assert ip in by_ip
     assert by_ip[ip]["session_count"] >= 6
     assert len(by_ip[ip]["sessions"]) <= by_ip[ip]["session_count"]
 

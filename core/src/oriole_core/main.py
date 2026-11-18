@@ -3,6 +3,7 @@ from uuid import uuid4
 from contextlib import asynccontextmanager
 from difflib import SequenceMatcher
 from pathlib import Path
+import re
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -586,11 +587,16 @@ def _clamp_offset(offset: int | None) -> int:
     return max(0, value)
 
 
+_IP_LIKE_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){1,3}\.?$")
+
+
 def _fuzzy_hit(text: str, query: str) -> bool:
     """Casefold substring match (AND tokens) with soft single-token similarity.
 
-    Soft matching must not treat short date/IP fragments (e.g. ``11``, ``0``) as
-    hits inside longer queries like ``203.0.113.5`` — that flooded IP grouping.
+    Soft matching must not:
+    - treat short date crumbs (e.g. ``11``) as hits inside IP queries
+    - Similarity-match near IPs (``203.0.113.5`` ≈ ``203.0.113.9``) — IP-like
+      queries are substring-only.
     """
     q = (query or "").strip()
     if not q:
@@ -606,6 +612,9 @@ def _fuzzy_hit(text: str, query: str) -> bool:
         return False
     tok = tokens[0]
     if len(tok) < 4:
+        return False
+    # Dotted numeric / IP queries: exact substring only (no soft similarity).
+    if _IP_LIKE_RE.fullmatch(tok) or tok.replace(".", "").isdigit():
         return False
     # Whole-blob ratio only when lengths are comparable (avoid IP vs long meta).
     if len(blob) <= max(80, len(tok) * 3):
