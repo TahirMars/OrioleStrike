@@ -587,7 +587,11 @@ def _clamp_offset(offset: int | None) -> int:
 
 
 def _fuzzy_hit(text: str, query: str) -> bool:
-    """Casefold substring match (AND tokens) with soft single-token similarity."""
+    """Casefold substring match (AND tokens) with soft single-token similarity.
+
+    Soft matching must not treat short date/IP fragments (e.g. ``11``, ``0``) as
+    hits inside longer queries like ``203.0.113.5`` — that flooded IP grouping.
+    """
     q = (query or "").strip()
     if not q:
         return True
@@ -597,18 +601,26 @@ def _fuzzy_hit(text: str, query: str) -> bool:
         return True
     if all(tok in blob for tok in tokens):
         return True
-    # Soft fuzzy: one token against blob chunks / whole blob.
-    if len(tokens) == 1:
-        tok = tokens[0]
-        if len(tok) >= 2 and SequenceMatcher(None, tok, blob).ratio() >= 0.72:
+    # Soft fuzzy: one token against comparable blob chunks (typo tolerance).
+    if len(tokens) != 1:
+        return False
+    tok = tokens[0]
+    if len(tok) < 4:
+        return False
+    # Whole-blob ratio only when lengths are comparable (avoid IP vs long meta).
+    if len(blob) <= max(80, len(tok) * 3):
+        if SequenceMatcher(None, tok, blob).ratio() >= 0.72:
             return True
-        for part in blob.replace("/", " ").replace("_", " ").replace("-", " ").split():
-            if not part:
-                continue
-            if tok in part or part in tok:
-                return True
-            if len(tok) >= 3 and SequenceMatcher(None, tok, part).ratio() >= 0.78:
-                return True
+    for part in blob.replace("/", " ").replace("_", " ").replace("-", " ").split():
+        if len(part) < 4:
+            continue
+        if tok == part:
+            return True
+        if tok in part or part in tok:
+            # Min length already blocks date/IP crumbs like ``11`` / ``0``.
+            return True
+        if SequenceMatcher(None, tok, part).ratio() >= 0.78:
+            return True
     return False
 
 

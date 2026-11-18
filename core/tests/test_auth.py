@@ -78,7 +78,8 @@ def test_login_page_public(monkeypatch) -> None:
     try:
         page = client.get("/console/login.html")
         assert page.status_code == 200
-        assert "登录" in page.text
+        assert "Console Auth" in page.text
+        assert "Enter Console" in page.text
         st = client.get("/v1/auth/status")
         assert st.json()["login_required"] is True
     finally:
