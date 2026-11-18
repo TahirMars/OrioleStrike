@@ -44,3 +44,11 @@ core/data/
 
 # Docker
 .docker/
+
+# Local agent skills / Cursor workspace extras
+.agents/
+skills-lock.json
+
+# Local reference material & ad-hoc analysis (not product code)
+ref/
+scripts/
