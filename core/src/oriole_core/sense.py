@@ -54,6 +54,35 @@ def classify_event(
         p_ai = max(p_ai, 0.7)
         role = "llm_agent"
         reasons.append("semantic_bait")
+        if str(features.get("strategy") or "") == "honey" or features.get("bait_source"):
+            reasons.append("honey_semantic_lure")
+    elif event_type == "context_bomb":
+        reasons.append("context_bomb")
+        strategy = str(features.get("strategy") or "").lower()
+        playbook = str(features.get("playbook") or "")
+        if features.get("cloak_belief") or strategy == "cloak":
+            p_ai = max(p_ai, float(features.get("p_ai_boost") or 0.3))
+            reasons.append("cloak_belief")
+        if features.get("wrong_version"):
+            reasons.append("cloak_wrong_version")
+        if features.get("breadcrumb") or "breadcrumb" in playbook or "crumb" in playbook:
+            reasons.append("cloak_divert")
+        layer = 0
+        try:
+            layer = int(features.get("layer") or features.get("crumb") or 0)
+        except (TypeError, ValueError):
+            layer = 0
+        if features.get("trap_depth") or layer >= 5:
+            # Sustained DFS on decoy depth is a strong agent tell.
+            p_ai = max(p_ai, max(0.5, float(features.get("p_ai_boost") or 0.5)))
+            reasons.append("trap_dfs_depth")
+            role = "llm_agent"
+        elif strategy == "trap":
+            reasons.append("trap_playbook")
+        if features.get("trap_exhausted"):
+            reasons.append("trap_exhausted")
+        if p_ai >= 0.5 and role == "unknown":
+            role = "llm_agent"
     elif event_type == "http_request":
         ua = str((features.get("ua") or "")).lower()
         if any(k in ua for k in ("gpt", "claude", "agent", "langchain", "autogpt")):

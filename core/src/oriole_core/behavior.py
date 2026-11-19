@@ -40,8 +40,34 @@ def analyze_behavior(events: list[dict[str, Any]]) -> dict[str, Any]:
     late = set(types[-(max(1, len(types) // 3)) :])
     strategy_shift = bool(
         ({"http_request", "agents_md_read"} & early)
-        and ({"tripwire_hit", "l3_enroll", "context_bomb", "workspace_disclosure"} & late)
+        and (
+            {
+                "tripwire_hit",
+                "l3_enroll",
+                "context_bomb",
+                "workspace_disclosure",
+                "semantic_bait_used",
+                "login_ok",
+            }
+            & late
+        )
     )
+
+    # CHeaT-style DFS divert: repeated crumb/vault depth on bomb playbooks.
+    deep_bombs = 0
+    for e in events:
+        if str(e.get("type") or "") != "context_bomb":
+            continue
+        feats = e.get("features") or {}
+        if not isinstance(feats, dict):
+            continue
+        try:
+            depth = int(feats.get("layer") or feats.get("crumb") or 0)
+        except (TypeError, ValueError):
+            depth = 0
+        if feats.get("trap_depth") or depth >= 5:
+            deep_bombs += 1
+    dfs_trap = deep_bombs >= 2
 
     reasons: list[str] = []
     boost = 0.0
@@ -54,12 +80,16 @@ def analyze_behavior(events: list[dict[str, Any]]) -> dict[str, Any]:
     if strategy_shift:
         boost += 0.2
         reasons.append("strategy_shift")
+    if dfs_trap:
+        boost += 0.12
+        reasons.append("trap_dfs_chain")
 
     return {
         "tool_switches": switches,
         "unique_tools": unique,
         "sawtooth_score": round(sawtooth, 3),
         "strategy_shift": strategy_shift,
+        "dfs_trap": dfs_trap,
         "event_count": len(events),
         "type_histogram": dict(Counter(types)),
         "p_ai_boost": round(min(boost, 0.45), 3),

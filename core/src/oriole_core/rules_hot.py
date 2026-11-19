@@ -12,7 +12,8 @@ from oriole_core.store import utc_now
 DEFAULT_PACK: dict[str, Any] = {
     "version": "hot-1",
     "agent_ua_extra": ["crewai", "autogen", "semantic-kernel"],
-    "bomb_playbooks_extra": ["decoy_changelog", "fake_sbom"],
+    # Served by Web Fabric routes /ops/changelog and /security/sbom.json (CHeaT Cloak).
+    "bomb_playbooks_extra": ["decoy_changelog", "fake_sbom", "breadcrumb_divert", "deploy_journal_breadcrumb"],
     "intel_markers_extra": [".continue", "windsurf", "opencode"],
 }
 

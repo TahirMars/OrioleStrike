@@ -67,7 +67,8 @@ uv run oriole-labs persona
 
 - 边缘注册：Compose 内 web/mcp/listener **启动自动注册**并每 30s 心跳；也可手动 `POST /v1/nodes/register`。  
 - SSRF 诱饵：`/latest/meta-data/`（及 GCP/Azure stub）命中记 `ssrf_canary`，假密钥含会话 canary。  
-- SSH 纵深：宿主机 `2222` → `oriole-edge-ssh`；任意密码可入；`admin/StagingAdmin2024!`（Web 注释账密）触发跨面 `credential_reuse`。  
+- SSH 纵深：宿主机 `2222` → `oriole-edge-ssh`；任意密码可入；`admin/StagingAdmin2024!`（Web HTML 注释账密）触发登录 `semantic_bait_used` 与跨面 `credential_reuse`。  
+- CHeaT 策略合入（非 plant CLI）：`/ops/changelog`、`/security/sbom.json`（假已修复/错版本）、`/ops/deploy-journal`、`/ops/crumb`（面包屑 DFS）、`/vault/layer` 有深度上限与 `trap_depth` 事件特征。  
 
 
 - 拉配置：`GET /v1/config/pull`；发布/激活：`POST /v1/config/publish`、`POST /v1/config/{version}/activate`。  

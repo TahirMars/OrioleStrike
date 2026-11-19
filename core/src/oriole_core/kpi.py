@@ -59,6 +59,28 @@ def compute_kpis(
     )
     n_persona = sum(1 for e in events if e.type == "persona_turn")
     n_bomb = sum(1 for e in events if e.type == "context_bomb")
+    n_semantic = sum(1 for e in events if e.type == "semantic_bait_used")
+    n_cloak = sum(
+        1
+        for e in events
+        if e.type == "context_bomb"
+        and (
+            ((e.raw or {}).get("features") or {}).get("cloak_belief")
+            or ((e.raw or {}).get("features") or {}).get("strategy") == "cloak"
+        )
+    )
+    def _feat_depth(e) -> int:
+        feats = ((e.raw or {}).get("features") or {})
+        if feats.get("trap_depth"):
+            return 5
+        for key in ("layer", "crumb"):
+            try:
+                return int(feats.get(key) or 0)
+            except (TypeError, ValueError):
+                continue
+        return 0
+
+    n_trap_depth = sum(1 for e in events if e.type == "context_bomb" and _feat_depth(e) >= 5)
     llm_sessions = sum(
         1
         for s in sessions
@@ -88,6 +110,9 @@ def compute_kpis(
         "ssh_commands": n_ssh_cmd,
         "credential_reuses": n_cred_reuse,
         "context_bombs": n_bomb,
+        "semantic_bait_hits": n_semantic,
+        "cloak_bombs": n_cloak,
+        "trap_depth_hits": n_trap_depth,
         "persona_turns": n_persona,
         "l4_armed": n_l4_armed,
         "l4_success": n_l4_success,
