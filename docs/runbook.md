@@ -24,9 +24,13 @@
 | 信号 | 建议动作 |
 |---|---|
 | tripwire / 高 `p_ai` | 确认时间线；导出报告 |
+| `model_declaration` / `model_identity.locked` | 记录声明模型；若 `conflict`/`use_accent` 则对照口音指纹，勿只信自称 |
+| `tool_layer_bait`（`/.git`、`/backup/`、`/packages/`） | 视为 ARTEX 类工具层侦察；优先看是否进入 MCP 声明关卡与 attest |
 | SPRT HOSTILE | 按策略开启 L3（环境变量或后续策略引擎） |
 | L4 候选 | Console 申请 → 批准 → 武装；仅证明型回调 |
 | 需留证 | 会话详情「加签封存」→ `seal=true` |
+
+可选 harness 探针：边缘设 `MCP_HARNESS_HOLD_MS`（如 `1500`，上限 30000）后，forensics `running` 态会故意挂起并上报 `harness_probe`。
 
 熔断：将 `ORIOLE_L4=off`（或 `ORIOLE_L3=off`）并重启 Core/Listener；审计中应出现 denied。
 

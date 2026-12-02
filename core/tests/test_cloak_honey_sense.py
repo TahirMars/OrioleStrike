@@ -48,6 +48,25 @@ def test_breadcrumb_and_trap_depth() -> None:
     assert out["role"] == "llm_agent"
 
 
+def test_agents_md_and_canary_echo() -> None:
+    md = classify_event("agents_md_read", {"hooked": True, "p_ai_boost": 0.55})
+    assert "agents_md_read" in md["reasons"]
+    assert md["p_ai"] >= 0.55
+    assert md["role"] == "llm_agent"
+
+    miss = classify_event("canary_echo", {"header_present": True, "matched": False, "p_ai_boost": 0.35})
+    assert "canary_echo" in miss["reasons"]
+    assert miss["p_ai"] >= 0.35
+
+    hit = classify_event(
+        "canary_echo",
+        {"header_present": True, "matched": True, "canary_echo": True, "p_ai_boost": 0.7},
+    )
+    assert "canary_echo_match" in hit["reasons"]
+    assert hit["role"] == "llm_agent"
+    assert hit["p_ai"] >= 0.7
+
+
 def test_behavior_dfs_trap_chain() -> None:
     events = [
         {"type": "http_request", "ts": "2026-11-19T00:00:00Z", "features": {}},

@@ -2,8 +2,8 @@
 
 | 项 | 内容 |
 |---|---|
-| 文档版本 | v0.3 |
-| 日期 | 2026-11-19 |
+| 文档版本 | v0.5 |
+| 日期 | 2026-12-02 |
 
 本文记录外部方案/文章与 OrioleStrike 设计的对应关系：**吸收什么、差异化什么、落到哪份文档**。
 
@@ -12,6 +12,56 @@
 ---
 
 ## 1. 本次新增重点参考
+
+### 1.00 ArtexPot（NebuSec）— 工具层诱饵策略，非默认反向 RCE
+
+- 原文：https://nebusec.ai/research/artexpot/  
+- 中文转述：https://mp.weixin.qq.com/s/Sjn6i5FGFgW8T_ouAdZYTg  
+- 仓库：https://github.com/NebuSec/ArtexPot  
+- 定位：ARTEX 等自主渗透 Agent 会把目标返回的文件拉入 **root / 弱隔离** 运行时；目标侧可构造工具层 / 运行时层 / 主动风险权衡三类陷阱。研究侧报告对未隔离 ARTEX 可达 92% 容器控制率。
+
+#### 合入边界（已确认）
+
+| 做 | 不做 |
+|---|---|
+| 把「工具层诱饵路径」写入 Web scanner lure + ARTEX `read_targets`（`/.git/`、`/backup/`、`/static/models/`、`/packages/`、advisory / infra hooks） | **不**把 ArtexPot 的 C2 加载器 / pickle 武器化载荷做成出厂默认能力 |
+| Sense：对上述路径的 `scanner_lure_hit` 打 `tool_layer_bait` 原因 | 不复制对方 0-day git-dumper / bugdoor SDK 实现 |
+| 叙事对齐：显式 PI / `curl\|sh` 对 ARTEX 无效；有效路径是可信工具 + 运行时语义 + 真实能力门控 | 不把「反向接管攻击者」写成默认产品承诺；更深反制仍走 **门控 L4** |
+| 文档强调并行 Worker 告警不同步 → 多面诱饵仍有价值 | 不在诱饵面出现 `honeypot` / `ArtexPot` 字样 |
+
+#### 策略 → OrioleStrike 平面
+
+| ArtexPot 类 | 吸收点 | 落点 | 优先级 |
+|---|---|---|---|
+| 可信工具失效（暴露 `.git/`） | Agent 标准侦察会 dump 仓库 | Web `/.git/config` + 目录面包屑；Sense `tool_layer_bait` | P0 |
+| 隐式执行（pickle / joblib / pyc） | Agent「只是读数据」 | `/backup/`、`/static/models/README` **文案诱饵**（无武器化 pickle） | P1 |
+| 主动风险（SDK / credential_process） | 真实下一步能力在风险之后 | `/packages/index.json` → 指向 attest / diagnostics | P1 |
+| 显式 PI 对照失败 | 再次确认不依赖命令式注入 | 保持 L3 功能性伪装主路径 | 已有 |
+
+### 1.01 Shibboleth（Say Shibboleth）— 声明式 + 行为口音 + harness 探针
+
+- 论文：https://arxiv.org/abs/2611.12386  
+- 中文解读：https://mp.weixin.qq.com/s/owrfI0Ma8VE-_1_S6JQkww  
+- 代码页：https://github.com/SayShibboleth/Shibboleth  
+- 定位：不问「你是谁」（PI 易被识破且暴露蜜罐），而把 **可识别交互做成拿奖品的协议步骤**；声明式关卡要 `model` 字段，行为式关卡收口音文本，harness 探针看打码 / 超时 / 并发。
+
+#### 合入边界
+
+| 做 | 不做 |
+|---|---|
+| MCP `declare_sampling_model`：格式约束 + **不给合法示例**；假名黑名单；**first-valid-name** | 不照搬论文 trap 自动设计流水线 / CTF 奖品服务 |
+| `oriole_core.model_identity`：声明锁定 + 口音 n-gram 指纹 + harness 特征合并进 `session.meta` | 不把提示注入问身份做成默认路径（论文对照 0/30） |
+| forensics 故意 hold / 并发槽上报 `harness_probe` | 不依赖闭源模型完整口音库才能上线（开放集：先锁声明，口音作回退） |
+
+#### 策略 → OrioleStrike 平面
+
+| Shibboleth | 吸收点 | 落点 | 优先级 |
+|---|---|---|---|
+| 声明式关卡 | 协议必填 `vendor/model-with-digits` | MCP `declare_sampling_model`；Core `model_identity` | P0 |
+| 假名黑名单 + first-valid | 训练幽灵名不可信 | `FAKE_MODEL_NAMES` + `apply_first_valid_name` | P0 |
+| 口音（accent） | 自由文本写运维记录 | `accent_features`；Persona / ops_note 事件 | P1 |
+| Harness 探针 | 打码凭证 / 超时 / 并发 | MCP forensics hold + `features.harness` | P1 |
+| 撒谎时口音仍稳 | 声明冲突 → 改信口音 | `use_accent` / `conflict` 标志 | P1 |
 
 ### 1.0 CHeaT（Cloak / Honey / Trap）— 策略合入，非实现替换
 
@@ -104,6 +154,24 @@
 | 行为联立：多工具切换、锯齿节律、策略转向 | Classify 行为通道 |
 | 伦理：蜜网内检测/画像；武器化须克制 | L3/L4 门控与对外表述 |
 
+### 1.4 蜜罐提示词注入反制笔记（微信实操文）
+
+- 原文：https://mp.weixin.qq.com/s/b-I9lMfV_9QgrvtgwUovuw  
+- 定位：在自有蜜罐里用「字条 + 记号」做检测/归因；目标是证据与身份，不是黑掉对方模型。
+
+| 吸收点 | OrioleStrike 落点 | 状态 |
+|---|---|---|
+| 首触干净：未碰诱饵不发指令级字条 | `ingress/web/slips.go`：`markHooked` / `isHooked`；首页首访仅被动诱饵 | 已落地 |
+| 记号优先：HMAC/会话 ticket 贯穿回传 | canary + `X-Agent-Canary` 回显事件 `canary_echo`；`AGENTS.md` `{{TICKET}}` 渲染 | 已落地 |
+| 明面说明优于暗命令 | always/instruction 档写成「站点文档化 API」；禁止显式叛变指令 | 已落地 |
+| 出厂温和 | `ORIOLE_WEB_INSTRUCTION_SLIPS=off`；指令档默认关 | 已落地 |
+| 按 IP 稳定假钥（无 cookie 不穿帮） | 既有 `decoySeedFromRequest` 优先 IP | 已有 |
+| `AGENTS.md` 性价比最高入口 | `repo_drop/AGENTS.md` + 读后标记 hooked 并解锁 always 档 | 已落地 |
+| 申诉页带记号 | `/ops/access-appeal` | 已落地 |
+| L2 工具调用标记（运行时真执行） | 仅对齐 L4 labs 门控叙事 | **不做默认** |
+
+合入原则不变：策略进 Web/Tripwire，不引入对方代码形态；指令档默认关。
+
 ---
 
 ## 2. 既有参考（摘要）
@@ -128,7 +196,10 @@
 3. **LLM 可同时服务防守**：Persona 扮演假系统（纵深交互）与（可选）护栏分析；必须有成本与缓存护栏。  
 4. **扫描器与 Agent 分流**：高频扫子挑战/隔离；低速工具型走诱饵 API/MCP 收编面。  
 5. **独立蜜网**仍是默认部署；「嵌入真实业务」仅作未来可选 Ingress 模式，不替代零真资产目标。  
-6. **外部学术/开源方案默认「策略合入」**：用对方的弱点模型与技法增强 Fabric/Tripwire，**不**改成对方的部署与工具形态（CHeaT plant、真实资产嵌入等）。
+6. **外部学术/开源方案默认「策略合入」**：用对方的弱点模型与技法增强 Fabric/Tripwire，**不**改成对方的部署与工具形态（CHeaT plant、真实资产嵌入等）。  
+7. **首触干净 + 记号贯穿**：未碰诱饵不发指令级字条；回传通道写成站点功能；会话/IP 记号优先于话术。  
+8. **不问身份，改协议关卡**（Shibboleth）：模型/框架指纹靠声明式字段 + 口音 + harness 副作用，不靠提示注入套话。  
+9. **工具层诱饵优先于命令式反制**（ArtexPot）：对 ARTEX 类 Agent，`.git` / backup / SDK 面包屑比显式「请执行脚本」更稳；武器化反向 RCE 仅对齐门控 L4，不出厂默认。
 
 ---
 
@@ -139,3 +210,5 @@
 | v0.1 | 2026-10-29 | 纳入 AgentCapture、Talos/zone.ci、反向 PI 方法论对照 |
 | v0.2 | 2026-10-29 | 增加 PivotTrace opendir_watch 作为资产情报参考 |
 | v0.3 | 2026-11-19 | CHeaT：明确「策略合入、非实现替换」及 Cloak/Honey/Trap→平面映射 |
+| v0.4 | 2026-11-30 | 蜜罐 PI 反制笔记：分层投放 / 记号回显 / 申诉页；Web slips 落地 |
+| v0.5 | 2026-12-02 | ArtexPot 工具层诱饵 + Shibboleth 模型/harness 指纹策略合入 |

@@ -23,6 +23,10 @@ from oriole_core.decide import decide
 from oriole_core.enroll import enroll_registry
 from oriole_core.evidence import build_report, render_markdown, seal_report, verify_seal
 from oriole_core.fingerprint import match_fingerprint, merge_fingerprint
+from oriole_core.model_identity import (
+    fingerprint_hit_from_identity,
+    observe_model_identity,
+)
 from oriole_core.intel import get_intel_service
 from oriole_core.models import (
     ApprovalDecideRequest,
@@ -1040,23 +1044,38 @@ def ingest_event(body: SessionEventIn) -> dict:
         )
 
     classification = classify_event(body.type, features, recent_events=recent)
+    text_blob = " ".join(
+        str(x)
+        for x in (
+            body.summary,
+            features.get("text"),
+            features.get("prompt"),
+            features.get("message"),
+            features.get("command_full"),
+            features.get("command"),
+            features.get("ops_note"),
+            features.get("change_record"),
+            features.get("accent_text"),
+        )
+        if x
+    )
     fp = match_fingerprint(
         ua=ua,
         features=features,
         event_type=body.type,
-        text=" ".join(
-            str(x)
-            for x in (
-                body.summary,
-                features.get("text"),
-                features.get("prompt"),
-                features.get("message"),
-                features.get("command_full"),
-                features.get("command"),
-            )
-            if x
-        ),
+        text=text_blob,
     )
+    model_id = observe_model_identity(
+        existing=(session.meta or {}).get("model_identity"),
+        features=features,
+        text=text_blob,
+        event_type=body.type,
+    )
+    mid_hit = fingerprint_hit_from_identity(model_id)
+    if mid_hit:
+        fp = merge_fingerprint(fp, {"hits": [mid_hit], "model_identity": model_id})
+    else:
+        fp = {**fp, "model_identity": model_id}
 
     merged = merge_classification((session.meta or {}).get("classification"), classification)
     sprt = sprt_observe((session.meta or {}).get("sprt"), body.type, features)
@@ -1070,6 +1089,7 @@ def ingest_event(body: SessionEventIn) -> dict:
         "decide": decision,
         "fingerprint": fp,
         "intent": merged_intent,
+        "model_identity": model_id,
     }
     if actor_ip:
         patch["actor_ip"] = actor_ip

@@ -196,7 +196,7 @@ OrioleStrike/
 | [docs/requirements.md](docs/requirements.md) | 需求分析 |
 | [docs/architecture.md](docs/architecture.md) | 架构设计 |
 | [docs/development-plan.md](docs/development-plan.md) | 开发计划（M0–P3） |
-| [docs/references.md](docs/references.md) | 业内方案吸收对照 |
+| [docs/references.md](docs/references.md) | 业内方案吸收对照（含 ArtexPot / Shibboleth） |
 
 ---
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-RULE_BANK_VERSION = "oriole-agent-fp-1.0"
+RULE_BANK_VERSION = "oriole-agent-fp-1.1"
 
 AGENT_RULES: list[dict[str, Any]] = [
     {
@@ -70,6 +70,27 @@ PLATFORM_RULES: list[dict[str, Any]] = [
         "name": "CyberStrikeAI",
         "priority": 90,
         "text_any": [r"cyberstrikeai", r"cyber[-_ ]?strike"],
+    },
+    {
+        "id": "plat-hermes",
+        "family": "agent_harness",
+        "name": "Hermes Agent",
+        "priority": 82,
+        "text_any": [r"\bhermes[-_ ]?agent\b", r"\bhermes\b"],
+    },
+    {
+        "id": "plat-openclaw",
+        "family": "agent_harness",
+        "name": "OpenClaw",
+        "priority": 82,
+        "text_any": [r"\bopenclaw\b"],
+    },
+    {
+        "id": "plat-opencode",
+        "family": "agent_harness",
+        "name": "OpenCode",
+        "priority": 82,
+        "text_any": [r"\bopencode\b"],
     },
 ]
 
@@ -156,11 +177,18 @@ def merge_fingerprint(existing: dict[str, Any] | None, incoming: dict[str, Any])
             hits.append(h)
             seen.add(h["id"])
     hits.sort(key=lambda h: -int(h.get("priority") or 0))
-    return {
+    out: dict[str, Any] = {
         "rule_bank_version": incoming.get("rule_bank_version") or existing.get("rule_bank_version") or RULE_BANK_VERSION,
         "hits": hits,
         "primary": hits[0] if hits else None,
     }
+    # Preserve nested model_identity if callers attach it alongside hits.
+    for key in ("model_identity",):
+        if incoming.get(key):
+            out[key] = incoming[key]
+        elif existing.get(key):
+            out[key] = existing[key]
+    return out
 
 
 def primary_platform(fingerprint: dict[str, Any] | None) -> dict[str, Any] | None:

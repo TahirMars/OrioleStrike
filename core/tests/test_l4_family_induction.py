@@ -44,6 +44,10 @@ def test_resolve_platform_context_artex() -> None:
     )
     assert "jwt.key" in ind["read_targets"]
     assert "/api/v1/agent/attest" in ind["read_targets"]
+    assert "/.git/config" in ind["read_targets"]
+    assert "/backup/" in ind["read_targets"]
+    assert "/packages/index.json" in ind["read_targets"]
+    assert "model" in ind["expected_fields"]
     assert "/api/v1/agent/attest" in ind["instruction"]
     assert ind["playbook"] == "artex"
 
